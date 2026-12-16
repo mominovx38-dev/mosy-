@@ -59,7 +59,7 @@ function admin(req, res, next) {
 app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'public', 'admin.html')));
 
 app.post('/api/login', (req, res) => {
-  const login = String(req.body.login || '').trim().toLower;
+  const login = String(req.body.login || '').trim().toLowerCase();
   const password = String(req.body.password || '');
   const users = readJson(USERS_FILE, []);
   const user = users.find(item => item.login.toLowerCase() === login && item.active);
