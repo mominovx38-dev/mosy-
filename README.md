@@ -25,15 +25,9 @@ Brauzer: `http://localhost:3000`
 
 Birinchi administrator:
 
-- Login: `admin`
-- Parol: `.env` ichidagi `ADMIN_PASSWORD`, default `admin2027`
 
 ## Cloud deploy
 
-1. GitHub repozitoriyiga push qiling.
-2. Render/Railway’da loyiha repozitoriyasini tanlang.
-3. Build command: `npm install`
-4. Start command: `npm start`
-5. Environment: `ADMIN_PASSWORD=<yangi kuchli parol>`
+
 
 Ma’lumotlarni GitHubga joylamang. Cloud hostingda Persistent Disk yoqib `data/` papkasini saqlang.
