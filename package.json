@@ -17,14 +17,26 @@
     "appId": "uz.yoshlar.raqamli-hatlov",
     "productName": "MOS Yoshlar Raqamli Hatlov 2027",
     "asar": false,
-    "files": ["main.js", "server-admin.js", "public/**", "data/**", "package.json", "node_modules/**"],
-    "win": { "target": ["portable"] }
+    "files": [
+      "main.js",
+      "server-admin.js",
+      "public/**",
+      "data/**",
+      "package.json",
+      "node_modules/**"
+    ],
+    "win": {
+      "target": [
+        "portable"
+      ]
+    }
   },
   "dependencies": {
+    "@vladmandic/face-api": "^1.7.15",
     "express": "^5.1.0",
     "multer": "^2.0.2",
-    "xlsx": "^0.18.5",
+    "nodemailer": "^7.0.11",
     "pdfkit": "^0.17.2",
-    "nodemailer": "^7.0.11"
+    "xlsx": "^0.18.5"
   }
 }

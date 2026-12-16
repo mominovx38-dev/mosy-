@@ -39,7 +39,7 @@ app.post('/api/register', (req, res) => {
   if (!login || !req.body.password) return res.status(400).json({ error: 'Login va parol majburiy' });
   if (users.some(user => user.login.toLowerCase() === login)) return res.status(409).json({ error: 'Bu login band' });
   const first = users.length === 0;
-  const user = { id: Date.now(), login, password: hash(String(req.body.password)), name: String(req.body.name || '').trim(), role: first ? 'superadmin' : 'operator', active: first, pending: !first, region: req.body.region || '', district: req.body.district || '', mahalla: req.body.mahalla || '', editLimit: Number(req.body.editLimit ?? 3), createdAt: new Date().toISOString() };
+  const user = { id: Date.now(), login, password: hash(String(req.body.password)), name: String(req.body.name || '').trim(), role: first ? 'superadmin' : 'operator', active: first, pending: !first, region: req.body.region || '', district: req.body.district || '', mahalla: req.body.mahalla || '', editLimit: Number(req.body.editLimit ?? 3), faceDescriptor: Array.isArray(req.body.faceDescriptor) ? req.body.faceDescriptor : null, faceImage: req.body.faceImage || '', faceRegisteredAt: req.body.faceRegisteredAt || null, createdAt: new Date().toISOString() };
   users.push(user); write(USERS, users);
   if (first) {
     const token = crypto.randomBytes(32).toString('hex'); sessions.set(token, { id: user.id, login: user.login, name: user.name, role: user.role, editLimit: 999, mahalla: user.mahalla });
@@ -59,6 +59,12 @@ app.post('/api/login', (req, res) => {
   const session = { id: user.id, login: user.login, name: user.name, role: user.role, editLimit: user.editLimit ?? 3, mahalla: user.mahalla || '' };
   sessions.set(token, session); res.json({ token, user: session });
 });
+app.post('/api/users/:id/face', auth, admin, (req, res) => { const users=read(USERS,[]); const index=users.findIndex(user=>String(user.id)===req.params.id); if(index<0)return res.status(404).json({error:'Foydalanuvchi topilmadi'}); users[index].faceDescriptor=Array.isArray(req.body.descriptor)?req.body.descriptor:null; users[index].faceImage=req.body.image||''; users[index].faceRegisteredAt=req.body.registeredAt||new Date().toISOString(); write(USERS,users); res.json({ok:true,faceRegisteredAt:users[index].faceRegisteredAt}); });
+app.delete('/api/users/:id/face', auth, admin, (req, res) => { const users=read(USERS,[]); const index=users.findIndex(user=>String(user.id)===req.params.id); if(index<0)return res.status(404).json({error:'Foydalanuvchi topilmadi'}); users[index].faceDescriptor=null; users[index].faceImage=''; users[index].faceRegisteredAt=null; write(USERS,users); res.json({ok:true}); });
+
+function euclidean(a,b){if(!Array.isArray(a)||!Array.isArray(b)||a.length!==b.length)return Infinity;let sum=0;for(let i=0;i<a.length;i++)sum+=(a[i]-b[i])**2;return Math.sqrt(sum)}
+app.post('/api/face-login', (req, res) => { const descriptor=req.body.descriptor; if(!Array.isArray(descriptor)||descriptor.length<128)return res.status(400).json({error:'Yuz namunasini o‘qing'}); const users=read(USERS,[]).filter(user=>user.active&&Array.isArray(user.faceDescriptor)); let best=null,distance=Infinity; for(const user of users){const d=euclidean(descriptor,user.faceDescriptor);if(d<distance){distance=d;best=user}} if(!best||distance>0.48)return res.status(401).json({error:'Yuz tanilmadi',distance}); const token=crypto.randomBytes(32).toString('hex'); const session={id:best.id,login:best.login,name:best.name,role:best.role,editLimit:best.editLimit??3,mahalla:best.mahalla||''};sessions.set(token,session);res.json({token,user:session,distance}); });
+
 app.post('/api/logout', auth, (req, res) => { for (const [token, user] of sessions) if (user.id === req.user.id) sessions.delete(token); res.json({ ok: true }); });
 app.get('/api/me', auth, (req, res) => res.json(req.user));
 
@@ -72,7 +78,7 @@ app.post('/api/users', auth, admin, (req, res) => {
 app.put('/api/users/:id', auth, admin, (req, res) => {
   const users = read(USERS, []); const index = users.findIndex(user => String(user.id) === req.params.id); if (index < 0) return res.status(404).json({ error: 'Foydalanuvchi topilmadi' });
   if (req.body.password) users[index].password = hash(req.body.password);
-  for (const key of ['name','role','active','pending','region','district','mahalla','editLimit']) if (req.body[key] !== undefined) users[index][key] = req.body[key];
+  for (const key of ['name','role','active','pending','region','district','mahalla','editLimit','faceDescriptor','faceImage','faceRegisteredAt']) if (req.body[key] !== undefined) users[index][key] = req.body[key];
   if (users[index].active) users[index].pending = false;
   write(USERS, users); const { password, ...safe } = users[index]; res.json(safe);
 });
