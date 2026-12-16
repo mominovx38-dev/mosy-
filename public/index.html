@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="uz-Cyrl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MOS Yoshlar — Raqamli Hatlov 2027</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">MY</div>
+      <div><strong>MOS YOSHlar</strong><span>RAQAMLI HATLOV 2027</span></div>
+    </div>
+    <nav>
+      <button class="nav-item active" data-view="anketa"><span>01</span> Yangi anketa</button>
+      <button class="nav-item" data-view="reyestr"><span>02</span> Umumiy reyestr</button>
+      <button class="nav-item" data-view="natijalar"><span>03</span> Toldirilgan blankalar</button>
+      <button class="nav-item" data-view="sozlamalar"><span>04</span> Sozlamalar</button>
+    </nav>
+    <div class="agency">O‘zbekiston Respublikasi<br>Yoshlar agentligi</div>
+  </aside>
+
+  <main>
+    <header class="topbar">
+      <div><p class="eyebrow">2027-yilgi raqamli hisob</p><h1 id="pageTitle">Yangi anketa</h1></div>
+      <div class="stats"><div><strong id="peopleCount">0</strong><span>Reyestr</span></div><div><strong id="formsCount">0</strong><span>Blankalar</span></div></div>
+    </header>
+
+    <section id="anketaView" class="view active">
+      <form id="anketaForm">
+        <div class="progress"><div class="progress-bar"><i></i></div><span>1 / 6</span></div>
+        <div class="form-step active" data-step="1">
+          <div class="section-head"><span>I</span><div><p>Shaxsiy ma’lumotlar</p><h2>Umumiy ma’lumotlar</h2></div></div>
+          <div class="grid two">
+            <label class="wide">1. F.I.Sh.<input name="fullName" required placeholder="Familiyasi Ismi Sharifi"></label>
+            <label>1.1. Jinsi<select name="gender" required><option value="">Tanlang</option><option>Erkak</option><option>Ayol</option></select></label>
+            <label>3. Tug‘ilgan sanasi<input name="birthDate" type="date" required></label>
+            <label>5. Pasport / ID-karta raqami<input name="passport" required placeholder="AA 1234567"></label>
+            <label>5.1. JSHSHIR / PINFL<input name="pinfl" required maxlength="14" minlength="14" inputmode="numeric" placeholder="14 raqam"></label>
+            <label>4. Telefon raqami<input name="phone" required inputmode="tel" placeholder="+998 90 000 00 00"></label>
+          </div>
+          <div class="subhead">2. Yashash manzili</div>
+          <div class="grid three">
+            <label>Hudud<select name="region" id="regionSelect" required><option value="">Viloyatni tanlang</option></select></label>
+            <label>Tuman / shahar<select name="district" id="districtSelect" required><option value="">Avval viloyatni tanlang</option></select></label>
+            <label>MFY<select name="mahalla" id="mahallaSelect" required><option value="">Avval tumanni tanlang</option></select></label>
+            <label>Ko‘cha<select name="street" id="streetSelect" required><option value="">Sozlamalarda ko‘chani qo‘shing</option></select></label><label>Uy<input name="house"></label><label>Xonadon<input name="apartment"></label>
+          </div>
+          <div class="option-row"><b>Ro‘yxat holati</b><label><input type="radio" name="residenceStatus" value="Doimiy" required> Doimiy</label><label><input type="radio" name="residenceStatus" value="Va‘tincha"> Vaqtincha</label><label><input type="radio" name="residenceStatus" value="Ro‘yxatdan o‘tmagan"> Ro‘yxatdan o‘tmagan</label></div>
+        </div>
+
+        <div class="form-step" data-step="2">
+          <div class="section-head"><span>II</span><div><p>Ish va harbiy xizmat</p><h2>Bandlik holati</h2></div></div>
+          <div class="grid two">
+            <label>Asosiy holat<select name="employmentStatus" required><option value="">Tanlang</option><option>Ishsiz</option><option>Norasmi band</option><option>Davlat sektorida rasmiy band</option><option>Xususiy sektorda rasmiy band</option><option>Ta’limda rasmiy band</option><option>Muddatli harbiy xizmatda</option><option>JIEMda</option><option>Mehnatga layoqatsiz</option><option>Migratsiyaga ketgan</option><option>Boshqa rasmiy tarmoqda</option></select></label>
+            <label>Ishlash istagi<select name="workWish"><option value="">Tanlang</option><option>Istayman</option><option>Istamayman</option><option>Bola tarbiyasida</option><option>Uy bekasi</option><option>Abituriyent</option></select></label>
+            <label>Migratsiya holati<select name="migrationStatus"><option value="">Tanlang</option><option>Yo‘q</option><option>Rasmiy</option><option>Norasmiymigratsiya</option></select></label>
+            <label>Davlat<input name="migrationCountry" placeholder="Migratsiya bo‘lsa"></label>
+          </div>
+        </div>
+
+        <div class="form-step" data-step="3">
+          <div class="section-head"><span>III</span><div><p>Ta’lim haqida</p><h2>Ta’lim ma’lumoti</h2></div></div>
+          <div class="grid two">
+            <label>Ta’lim holati<select name="educationStatus" required><option value="">Tanlang</option><option>Tugallangan</option><option>Tugallanmagan (o‘qimoqda)</option></select></label>
+            <label>Ta’lim turi<select name="educationType" required><option value="">Tanlang</option><option>Umumiy o‘rta ta’lim</option><option>Professional ta’lim</option><option>Oliy ta’lim</option><option>Oliy ta’limdan keyingi</option></select></label>
+            <label>Muassasa nomi<input name="educationInstitution"></label><label>Mutaxassislik<input name="speciality"></label><label>Bosqich / sinf<input name="course"></label>
+            <label class="checklabel"><input type="checkbox" name="graduate2027"> 2027-yil bitiruvchisi</label>
+          </div>
+        </div>
+
+        <div class="form-step" data-step="4">
+          <div class="section-head"><span>IV</span><div><p>Bir asosiy yo‘nalish</p><h2>Qiziqishlar</h2></div></div>
+          <div class="choice-grid">
+            <label><input type="radio" name="interests" value="San’at va madaniyat" required><span>San’at va madaniyat</span></label>
+            <label><input type="radio" name="interests" value="Sport"><span>Sport</span></label>
+            <label><input type="radio" name="interests" value="Fan va ta’lim"><span>Fan va ta’lim</span></label>
+            <label><input type="radio" name="interests" value="IT va zamonaviy kasblar"><span>IT va zamonaviy kasblar</span></label>
+            <label><input type="radio" name="interests" value="Kitobxonlik va intellektual o‘yinlar"><span>Kitobxonlik va intellektual o‘yinlar</span></label>
+            <label><input type="radio" name="interests" value="Boshqa"><span>Boshqa</span></label>
+          </div>
+          <label class="wide">Boshqa yo‘nalishga izoh<input name="interestOther" placeholder="Izoh"></label>
+        </div>
+
+        <div class="form-step" data-step="5">
+          <div class="section-head"><span>V</span><div><p>Bir ustuvor toifa</p><h2>Ijtimoiy holati</h2></div></div>
+          <div class="choice-grid compact">
+            <label><input type="radio" name="socialCategory" value="Probatsiya nazoratidagi yosh"><span>Probatsiya nazoratidagi yosh</span></label>
+            <label><input type="radio" name="socialCategory" value="Profilaktik hisobdagi yosh"><span>Profilaktik hisobdagi yosh</span></label>
+            <label><input type="radio" name="socialCategory" value="Muntazam dars qoldiruvchi"><span>Muntazam dars qoldiruvchi</span></label>
+            <label><input type="radio" name="socialCategory" value="Bezori va agressiv yosh"><span>Bezori / agressiv yosh</span></label>
+            <label><input type="radio" name="socialCategory" value="Nogironligi bor yosh"><span>Nogironligi bor yosh</span></label>
+            <label><input type="radio" name="socialCategory" value="Jinoyat/hudud"><span>Boshqa ijtimoiy holat</span></label>
+          </div>
+          <label>Nogironlik guruhi<select name="disabilityGroup"><option value="">Yo‘q / tanlamaslik</option><option>I-guruh</option><option>II-guruh</option><option>III-guruh</option><option>Bolalikdan nogiron</option></select></label>
+        </div>
+
+        <div class="form-step" data-step="6">
+          <div class="section-head"><span>VI</span><div><p>Yakuniy ma’lumot</p><h2>Ijtimoiy reestr</h2></div></div>
+          <div class="grid two">
+            <label>Ijtimoiy reestrda oila farzandimisiz?<select name="registryMember"><option value="false">Yo‘q</option><option value="true">Ha</option></select></label>
+            <label>Tavsiya etiladigan yordam turi<input name="assistanceType"></label>
+            <label class="wide">Mos ijtimoiy toifasi (VM-78 son qaror)<textarea name="socialCategoryRegister" rows="3"></textarea></label>
+          </div>
+        </div>
+
+        <div class="form-actions"><button type="button" id="prevBtn" class="secondary" disabled>Orqaga</button><div id="duplicateAlert"></div><button type="button" id="nextBtn" class="primary">Keyingi bo‘lim</button><button type="submit" id="saveBtn" class="primary" hidden>Saqlash va PDF tayyorlash</button></div>
+      </form>
+    </section>
+
+    <section id="reyestrView" class="view"><div class="panel"><div class="panel-head"><div><p>Umumiy aholi bazasi</p><h2>XLSX, XLS yoki CSV import</h2></div><label class="upload-btn"><input id="importFile" type="file" accept=".xlsx,.xls,.csv"><span>Fayl yuklash</span></label></div><div class="table-wrap"><table><thead><tr><th>F.I.Sh.</th><th>JSHSHIR</th><th>Pasport</th><th>Telefon</th><th>MFY</th></tr></thead><tbody id="peopleTable"><tr><td colspan="5" class="empty">Reyestr bo‘sh</td></tr></tbody></table></div></div></section>
+
+    <section id="natijalarView" class="view"><div class="panel"><div class="panel-head"><div><p>Arxiv</p><h2>Toldirilgan blankalar</h2></div></div><div class="table-wrap"><table><thead><tr><th>№</th><th>F.I.Sh.</th><th>JSHSHIR</th><th>Telefon</th><th>Amallar</th></tr></thead><tbody id="formsTable"><tr><td colspan="5" class="empty">Hali anketa yo‘q</td></tr></tbody></table></div></div></section>
+
+    <section id="sozlamalarView" class="view">
+      <div class="panel"><div class="panel-head"><div><p>Avtomatik yuborish</p><h2>Telegram bot</h2></div></div><div class="grid two settings-grid"><label>Bot tokeni<input id="botToken" type="password" placeholder="123456:ABC..."></label><label>Chat / guruh ID<input id="chatId" placeholder="-100..."></label></div></div>
+      <div class="panel"><div class="panel-head"><div><p>PDF avtomatik yuborish</p><h2>Gmail SMTP</h2></div></div><div class="grid two settings-grid"><label>Gmail manzili<input id="gmailUser" type="email" placeholder="example@gmail.com"></label><label>Google App Password<input id="gmailPassword" type="password" placeholder="16 belgili parol"></label><label>Qabul qiluvchi Gmail<input id="gmailTo" type="email" placeholder="example@gmail.com"></label></div></div>
+      <div class="panel"><div class="panel-head"><div><p>Manzil sozlamalari</p><h2>Ko‘cha ro‘yxati</h2></div></div><div class="settings-grid"><label>Yangi ko‘cha nomi<div class="inline-field"><input id="newStreet" placeholder="Masalan: Mustaqillik ko‘chasi"><button id="addStreet" type="button" class="primary">Qo‘shish</button></div></label><div id="streetsList" class="tag-list"></div></div></div>
+      <button id="saveSettings" class="primary save-settings">Sozlamalarni saqlash</button>
+    </section>
+  </main>
+  <div id="toast" class="toast"></div>
+  <script src="geography.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,30 @@
+{
+  "name": "mos-yoshlar-raqamli-hatlov",
+  "version": "1.0.0",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "node server-admin.js",
+    "dev": "node server-admin.js",
+    "build:win": "npm run build:electron",
+    "build:electron": "electron-builder --win portable"
+  },
+  "devDependencies": {
+    "electron": "^39.2.7",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "uz.yoshlar.raqamli-hatlov",
+    "productName": "MOS Yoshlar Raqamli Hatlov 2027",
+    "asar": false,
+    "files": ["main.js", "server-admin.js", "public/**", "data/**", "package.json", "node_modules/**"],
+    "win": { "target": ["portable"] }
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "multer": "^2.0.2",
+    "xlsx": "^0.18.5",
+    "pdfkit": "^0.17.2",
+    "nodemailer": "^7.0.11"
+  }
+}
