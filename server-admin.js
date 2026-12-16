@@ -112,6 +112,114 @@ function createPdf(form) { return new Promise((resolve,reject)=>{ const doc=new 
 app.get('/api/forms/:id/pdf', auth, async (req,res)=>{ const form=read(FORMS,[]).find(item=>String(item.id)===req.params.id); if(!form)return res.status(404).send('Topilmadi'); const pdf=await createPdf(form); res.setHeader('Content-Type','application/pdf');res.setHeader('Content-Disposition',`attachment; filename="anketa-${form.id}.pdf"`);res.send(pdf); });
 app.post('/api/forms/:id/send-all', auth, async (req,res)=>{ const form=read(FORMS,[]).find(item=>String(item.id)==req.params.id); if(!form)return res.status(404).json({error:'Anketa topilmadi'}); const settings=read(SETTINGS,{}); const pdf=await createPdf(form); const sent=[]; const errors=[]; if(settings.gmailUser&&settings.gmailPassword&&settings.gmailTo){try{const transport=nodemailer.createTransport({host:'smtp.gmail.com',port:465,secure:true,auth:{user:settings.gmailUser,pass:settings.gmailPassword}});await transport.sendMail({from:`MOS Yoshlar 2027 <${settings.gmailUser}>`,to:settings.gmailTo,subject:`Raqamli hatlov — ${form.fullName}`,text:`F.I.Sh.: ${form.fullName}\nJSHSHIR: ${form.pinfl||'-'}\nTelefon: ${form.phone||'-'}`,attachments:[{filename:`anketa-${form.fullName}-${form.id}.pdf`,content:pdf,contentType:'application/pdf'}]});sent.push('Gmail');}catch(error){errors.push(`Gmail: ${error.message}`)}} if(settings.telegramBotToken&&settings.telegramChatId){try{const response=await fetch(`https://api.telegram.org/bot${settings.telegramBotToken}/sendMessage`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:settings.telegramChatId,text:`MOS Yoshlar 2027\n${form.fullName}\nJSHSHIR: ${form.pinfl||'-'}\nTelefon: ${form.phone||'-'}`})});if(!response.ok)throw new Error('Telegram xatosi');sent.push('Telegram');}catch(error){errors.push(`Telegram: ${error.message}`)}} res.json({ok:sent.length>0,sent,errors}); });
 
-app.get('/api/report/csv', auth, (req,res)=>{ const forms=read(FORMS,[]); const fields=['id','fullName','gender','birthDate','pinfl','passport','phone','region','district','mahalla','street','employmentStatus','educationStatus','educationType','educationInstitution','interests','socialCategory','disabilityGroup','registryMember','status','createdAt']; const rows=forms.map(form=>fields.map(field=>`"${String(form[field]??'').replace(/"/g,'""')}"`).join(',')); res.setHeader('Content-Type','text/csv; charset=utf-8');res.setHeader('Content-Disposition','attachment; filename="yoshlar-hisoboti.csv"');res.send('\ufeff'+fields.join(',')+'\n'+rows.join('\n')); });
+function getReportForms(req) {
+  const source = read(FORMS, []);
+  const { mahalla, ageGroup, educationType, employmentStatus, gender, socialCategory, dateFrom, dateTo, interest } = req.query;
+  return source.filter(form => {
+    if (mahalla && form.mahalla !== mahalla) return false;
+    if (gender && form.gender !== gender) return false;
+    if (educationType && form.educationType !== educationType) return false;
+    if (employmentStatus && form.employmentStatus !== employmentStatus) return false;
+    if (socialCategory && form.socialCategory !== socialCategory) return false;
+    if (interest && form.interests !== interest) return false;
+    if (dateFrom && String(form.createdAt || '').slice(0, 10) < dateFrom) return false;
+    if (dateTo && String(form.createdAt || '').slice(0, 10) > dateTo) return false;
+    if (ageGroup) {
+      const birth = new Date(form.birthDate);
+      if (Number.isNaN(birth.getTime())) return false;
+      const age = new Date().getFullYear() - birth.getFullYear();
+      const inGroup = ageGroup === '14-17' ? age >= 14 && age <= 17 : ageGroup === '18-25' ? age >= 18 && age <= 25 : age >= 26 && age <= 30;
+      if (!inGroup) return false;
+    }
+    return true;
+  });
+}
+
+function countForms(forms, field) {
+  const result = {};
+  for (const form of forms) {
+    const value = String(form[field] || '').trim() || 'Ko‘rsatilmagan';
+    result[value] = (result[value] || 0) + 1;
+  }
+  return Object.entries(result).sort((a, b) => b[1] - a[1]);
+}
+
+function buildReport(forms) {
+  const ageGroups = { '14-17': 0, '18-25': 0, '26-30': 0, 'Boshqa yosh': 0 };
+  const education = { 'Oliy ta’lim': 0, 'Professional ta’lim': 0, 'Maktab / umumiy o‘rta ta’lim': 0, 'Boshqa': 0 };
+  const employment = {};
+  let graduated2027 = 0;
+  let studying = 0;
+  for (const form of forms) {
+    const birth = new Date(form.birthDate);
+    if (!Number.isNaN(birth.getTime())) {
+      const age = new Date().getFullYear() - birth.getFullYear();
+      if (age >= 14 && age <= 17) ageGroups['14-17']++;
+      else if (age >= 18 && age <= 25) ageGroups['18-25']++;
+      else if (age >= 26 && age <= 30) ageGroups['26-30']++;
+      else ageGroups['Boshqa yosh']++;
+    } else ageGroups['Boshqa yosh']++;
+
+    const educationType = form.educationType || '';
+    if (educationType === 'Oliy ta’lim' || educationType === 'Oliy ta’limdan keyingi') education['Oliy ta’lim']++;
+    else if (educationType === 'Professional ta’lim') education['Professional ta’lim']++;
+    else if (educationType === 'Umumiy o‘rta ta’lim') education['Maktab / umumiy o‘rta ta’lim']++;
+    else education['Boshqa']++;
+    if (form.graduate2027) graduated2027++;
+    if (String(form.educationStatus || '').toLowerCase().includes('o‘qimoqda') || form.educationStatus === 'Tugallanmagan') studying++;
+
+    const job = form.employmentStatus || 'Ko‘rsatilmagan';
+    employment[job] = (employment[job] || 0) + 1;
+  }
+  return {
+    total: forms.length,
+    gender: Object.fromEntries(countForms(forms, 'gender')),
+    ageGroups,
+    education: { ...education, 'Tugallangan': countForms(forms, 'educationStatus').find(([name]) => name === 'Tugallangan')?.[1] || 0, 'O‘qiyotgan': studying, '2027-yil bitiruvchilari': graduated2027 },
+    employment,
+    interests: Object.fromEntries(countForms(forms, 'interests')),
+    socialCategory: Object.fromEntries(countForms(forms, 'socialCategory')),
+    registry: { 'Ijtimoiy reestrda': forms.filter(f => f.registryMember === true || f.registryMember === 'true').length, 'Ijtimoiy reestrda emas': forms.filter(f => f.registryMember !== true && f.registryMember !== 'true').length },
+    disability: Object.fromEntries(countForms(forms, 'disabilityGroup')),
+    mahalla: Object.fromEntries(countForms(forms, 'mahalla')),
+    district: Object.fromEntries(countForms(forms, 'district')),
+    street: Object.fromEntries(countForms(forms, 'street')),
+    educationDetails: Object.fromEntries(countForms(forms, 'educationType')),
+    forms
+  };
+}
+
+app.get('/api/report/stats', auth, (req, res) => res.json(buildReport(getReportForms(req))));
+
+app.get('/api/report/xlsx', auth, (req, res) => {
+  const mode = String(req.query.mode || 'all');
+  const forms = mode === 'filtered' ? getReportForms(req) : read(FORMS, []);
+  const report = buildReport(forms);
+  const workbook = XLSX.utils.book_new();
+  const addTable = (name, headers, rows) => XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([headers, ...rows]), name);
+
+  addTable('Umumiy statistika', ['Ko‘rsatkich', 'Soni'], [
+    ['Jami so‘rovnomadan o‘tgan yoshlar', report.total],
+    ...Object.entries(report.gender).map(([name, value]) => [`Jinsi: ${name}`, value]),
+    ...Object.entries(report.ageGroups).map(([name, value]) => [`Yosh guruhi: ${name}`, value]),
+    ...Object.entries(report.education).map(([name, value]) => [`Ta’lim: ${name}`, value]),
+    ...Object.entries(report.employment).map(([name, value]) => [`Bandlik: ${name}`, value]),
+    ...Object.entries(report.interests).map(([name, value]) => [`Qiziqish: ${name}`, value]),
+    ...Object.entries(report.socialCategory).map(([name, value]) => [`Ijtimoiy holat: ${name}`, value]),
+    ...Object.entries(report.registry).map(([name, value]) => [`Ijtimoiy reestr: ${name}`, value]),
+    ...Object.entries(report.mahalla).map(([name, value]) => [`MFY: ${name}`, value])
+  ]);
+
+  const headers = ['№','F.I.Sh.','Jinsi','Tug‘ilgan sana','Yosh','Pasport / ID','JSHSHIR','Telefon','Viloyat','Tuman / shahar','MFY','Ko‘cha','Uy','Xonadon','Ro‘yxat holati','Bandlik holati','Ishlash istagi','Migratsiya','Ta’lim holati','Ta’lim turi','Muassasa','Mutaxassislik','Bosqich','2027-yil bitiruvchisi','Yo‘nalish','Yo‘nalish izohi','Ijtimoiy toifa','Nogironlik guruhi','Ijtimoiy reestr','Yordam turi','Mos ijtimoiy toifa','Holat','Yaratilgan sana'];
+  const rows = forms.map((form, index) => { const birth = new Date(form.birthDate); const age = Number.isNaN(birth.getTime()) ? '' : new Date().getFullYear() - birth.getFullYear(); return [index+1,form.fullName||'',form.gender||'',form.birthDate||'',age,form.passport||'',form.pinfl||'',form.phone||'',form.region||'',form.district||'',form.mahalla||'',form.street||'',form.house||'',form.apartment||'',form.residenceStatus||'',form.employmentStatus||'',form.workWish||'',form.migrationStatus||'',form.educationStatus||'',form.educationType||'',form.educationInstitution||'',form.speciality||'',form.course||'',form.graduate2027?'Ha':'Yo‘q',form.interests||'',form.interestOther||'',form.socialCategory||'',form.disabilityGroup||'',form.registryMember?'Ha':'Yo‘q',form.assistanceType||'',form.socialCategoryRegister||'',form.status||'',form.createdAt||'']; });
+  addTable('Barcha yoshlar ro‘yxati', headers, rows);
+
+  const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="yoshlar-hisoboti-${mode === 'filtered' ? 'filtrlangan' : 'toliq'}-${new Date().toISOString().slice(0,10)}.xlsx"`);
+  res.send(buffer);
+});
+
+app.get('/api/report/csv', auth, (req,res)=>{ const forms=getReportForms(req); const fields=['id','fullName','gender','birthDate','pinfl','passport','phone','region','district','mahalla','street','employmentStatus','educationStatus','educationType','educationInstitution','interests','socialCategory','disabilityGroup','registryMember','status','createdAt']; const rows=forms.map(form=>fields.map(field=>`"${String(form[field]??'').replace(/"/g,'""')}"`).join(',')); res.setHeader('Content-Type','text/csv; charset=utf-8');res.setHeader('Content-Disposition','attachment; filename="yoshlar-hisoboti.csv"');res.send('\ufeff'+fields.join(',')+'\n'+rows.join('\n')); });
 
 app.listen(PORT,()=>console.log(`MOS Yoshlar platformasi: http://localhost:${PORT}`));
