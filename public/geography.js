@@ -5,6 +5,9 @@ window.GEOGRAPHY = {
     'Surxondaryo viloyati','Toshkent shahri','Toshkent viloyati'
   ],
   districts: {
+    'Toshkent shahri': [
+      'Bektemir tumani','Chilonzor tumani','Mirobod tumani','Mirzo Ulug‘bek tumani','Olmazor tumani','Sergeli tumani','Shayxontohur tumani','Sirg‘ali tumani','Uchtepa tumani','Yakkasaroy tumani','Yashnobod tumani','Yunusobod tumani','Yangihayot tumani'
+    ],
     'Toshkent viloyati': [
       'Nurafshon shahri','Angren shahri','Bekobod shahri','Chirchiq shahri','Olmaliq shahri','Ohangaron shahri','Yangiyo‘l shahri',
       'Bekobod tumani','Bo‘ka tumani','Bo‘stonliq tumani','Chinoz tumani','Ohangaron tumani','Oqqo‘rg‘on tumani','O‘rta Chirchiq tumani',
