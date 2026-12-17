@@ -1,4 +1,4 @@
-window.GEOGRAPHY = {
+const GEOGRAPHY = {
   regions: [
     'Andijon viloyati','Buxoro viloyati','Farg‘ona viloyati','Jizzax viloyati','Xorazm viloyati',
     'Namangan viloyati','Navoiy viloyati','Qashqadaryo viloyati','Samarqand viloyati','Sirdaryo viloyati',
@@ -23,3 +23,6 @@ window.GEOGRAPHY = {
     ]
   }
 };
+
+if (typeof window !== 'undefined') window.GEOGRAPHY = GEOGRAPHY;
+if (typeof module !== 'undefined' && module.exports) module.exports = GEOGRAPHY;

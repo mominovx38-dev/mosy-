@@ -1,3 +1,18 @@
+#authView[hidden],
+#platformView[hidden] {
+  display: none;
+}
+
+#authView:not([hidden]) {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  min-height: 0;
+  overflow-y: auto;
+  align-items: safe center;
+  padding: 24px 0;
+}
+
 .platform main,
 .page,
 .panel,

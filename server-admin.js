@@ -6,6 +6,7 @@ const nodemailer = require('nodemailer');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const GEOGRAPHY = require('./public/geography');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -22,6 +23,7 @@ fs.mkdirSync(DATA, { recursive: true });
 const read = (file, fallback) => fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : fallback;
 const write = (file, value) => fs.writeFileSync(file, JSON.stringify(value, null, 2), 'utf8');
 const normalize = value => String(value ?? '').trim().replace(/\s+/g, ' ').toUpperCase();
+const isTrue = value => value === true || value === 'true';
 const parseBirthDate = value => {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ''));
   if (!match) return null;
@@ -370,7 +372,8 @@ function getReportForms(req) {
     if (disabilityGroup && form.disabilityGroup !== disabilityGroup) return false;
     if (registryMember === 'yes' && !(form.registryMember === true || form.registryMember === 'true')) return false;
     if (registryMember === 'no' && (form.registryMember === true || form.registryMember === 'true')) return false;
-    if (graduate2027 === 'yes' && !form.graduate2027) return false;
+    if (graduate2027 === 'yes' && !isTrue(form.graduate2027)) return false;
+    if (graduate2027 === 'no' && isTrue(form.graduate2027)) return false;
     if (interest && form.interests !== interest) return false;
     if (dateFrom && String(form.createdAt || '').slice(0, 10) < dateFrom) return false;
     if (dateTo && String(form.createdAt || '').slice(0, 10) > dateTo) return false;
@@ -416,7 +419,7 @@ function buildReport(forms) {
     else if (educationType === 'Professional ta’lim') education['Professional ta’lim']++;
     else if (educationType === 'Umumiy o‘rta ta’lim') education['Maktab / umumiy o‘rta ta’lim']++;
     else education['Boshqa']++;
-    if (form.graduate2027) graduated2027++;
+    if (isTrue(form.graduate2027)) graduated2027++;
     if (String(form.educationStatus || '').toLowerCase().includes('o‘qimoqda') || form.educationStatus === 'Tugallanmagan') studying++;
     for (const [field, map] of [['educationStatus', educationDetails], ['generalEducationType', educationDetails], ['professionalEducationType', educationDetails], ['higherEducationLevel', educationDetails], ['postgraduateSpeciality', educationDetails], ['sportInterest', interestDetails]]) {
       const value = String(form[field] || '').trim();
@@ -437,7 +440,7 @@ function buildReport(forms) {
     education: { ...education, 'Tugallangan': countForms(forms, 'educationStatus').find(([name]) => name === 'Tugallangan')?.[1] || 0, 'O‘qiyotgan': studying, '2027-yil bitiruvchilari': graduated2027 },
     employment,
     employmentDetails,
-    educationDetails: { ...Object.fromEntries(countForms(forms, 'educationType')), ...educationDetails },
+    educationBreakdown: { ...Object.fromEntries(countForms(forms, 'educationType')), ...educationDetails },
     interestDetails,
     interests: Object.fromEntries(countForms(forms, 'interests')),
     socialCategory: Object.fromEntries(countForms(forms, 'socialCategory')),
@@ -480,10 +483,14 @@ app.get('/api/report/xlsx', auth, (req, res) => {
   const report = buildReport(forms);
   const workbook = XLSX.utils.book_new();
   const addSheet = (name, rows, widths) => { const ws=XLSX.utils.aoa_to_sheet(rows); if(widths)ws['!cols']=widths.map(w=>({wch:w})); XLSX.utils.book_append_sheet(workbook,ws,name); return ws; };
+  const regionNames=[...new Set(forms.map(form=>String(form.region||'').trim()).filter(Boolean))];
+  const districtNames=[...new Set(forms.map(form=>String(form.district||'').trim()).filter(Boolean))];
+  const reportRegion=(mode==='filtered'&&req.query.region)||(regionNames.length===1&&forms.every(form=>String(form.region||'').trim())?regionNames[0]:'Барча вилоятлар');
+  const reportDistrict=(mode==='filtered'&&req.query.district)||(districtNames.length===1&&forms.every(form=>String(form.district||'').trim())?districtNames[0]:'Барча туманлар');
 
   const overviewRows=[
     ['«ЁШЛАР БАЛАНСИ» — УМУМИЙ ВА КЕСИМЛАР БЎЙИЧА СТАТИСТИК ҲИСОБОТ','','','','','','',''],
-    [`Ҳудуд: Тошкент вилояти, Бўка тумани | Филтр: ${mode==='filtered'?'Tanlangan filtr':'Барча'} | Ҳисобот санаси: ${new Date().toISOString().slice(0,10)}`,'','','','','','',''],
+    [`Ҳудуд: ${reportRegion}, ${reportDistrict} | Филтр: ${mode==='filtered'?'Tanlangan filtr':'Барча'} | Ҳисобот санаси: ${new Date().toISOString().slice(0,10)}`,'','','','','','',''],
     ['','','','','','','',''],
     ['ЖАМИ СЎРОВНОМАДАН ЎТГАНЛАР','','ЭРКАКЛАР СОНИ','','АЁЛЛАР СОНИ','','ИЖТИМОИЙ РЕЕСТРДАГИЛАР',''],
     [report.total,'',report.gender?.Erkak||0,'',report.gender?.Ayol||0,'',report.registry?.['Ijtimoiy reestrda']||0,''],
@@ -496,7 +503,7 @@ app.get('/api/report/xlsx', auth, (req, res) => {
   const max=Math.max(ageRows.length,jobs.length,10);
   for(let i=0;i<max;i++){const age=ageRows[i],job=jobs[i];if(i===3)overviewRows.push(['','ЖАМИ',report.total,report.total?1:'',job?i+1:'',job?.[0]||'',job?.[1]||0,report.total&&job?job[1]/report.total:'']);else if(age||job)overviewRows.push([age?i+1:'',age?.[0]||'',age?.[1]||0,report.total&&age?age[1]/report.total:'',job?i+1:'',job?.[0]||'',job?.[1]||0,report.total&&job?job[1]/report.total:''])}
   overviewRows.push(['','','','','','','',''],['2. ТАЪЛИМ МАЪЛУМОТИ КЕСИМИДА','','','','5. ИЖТИМОИЙ ҲОЛАТИ КЕСИМИДА','','',''],['№','Кесим / Тоифа номи','Сони (нафар)','Улуши (%)','№','Кесим / Тоифа номи','Сони (нафар)','Улуши (%)']);
-  const educationRows=[['Умумий ўрта таълим (Мактаб)',report.education?.['Maktab / umumiy o‘rta ta’lim']||0],['Профессионал таълим (Техникум/Коллеж/Лицей)',report.education?.['Professional ta’lim']||0],['Олий таълим (Бакалавр/Магистратура)',report.education?.['Oliy ta’lim']||0],...Object.entries(report.educationDetails||{}),['2027 йил битирувчилари',report.education?.['2027-yil bitiruvchilari']||0]];
+  const educationRows=[['Умумий ўрта таълим (Мактаб)',report.education?.['Maktab / umumiy o‘rta ta’lim']||0],['Профессионал таълим (Техникум/Коллеж/Лицей)',report.education?.['Professional ta’lim']||0],['Олий таълим (Бакалавр/Магистратура)',report.education?.['Oliy ta’lim']||0],...Object.entries(report.educationBreakdown||{}),['2027 йил битирувчилари',report.education?.['2027-yil bitiruvchilari']||0]];
   const socialRows=Object.entries(report.socialCategory||{});
   const max2=Math.max(educationRows.length,socialRows.length);
   for(let i=0;i<max2;i++){const e=educationRows[i],s=socialRows[i];overviewRows.push([e?i+1:'',e?.[0]||'',e?.[1]||0,report.total&&e?e[1]/report.total:'',s?i+1:'',s?.[0]||'',s?.[1]||0,report.total&&s?s[1]/report.total:''])}
@@ -504,21 +511,28 @@ app.get('/api/report/xlsx', auth, (req, res) => {
   const interestRows=[...Object.entries(report.interests||{}),...Object.entries(report.interestDetails||{})];const registryRows=Object.entries(report.registry||{});const max3=Math.max(interestRows.length,registryRows.length);
   for(let i=0;i<max3;i++){const k=interestRows[i],r=registryRows[i];overviewRows.push([k?i+1:'',k?.[0]||'',k?.[1]||0,report.total&&k?k[1]/report.total:'',r?i+1:'',r?.[0]||'',r?.[1]||0,report.total&&r?r[1]/report.total:''])}
   const overviewSheet=addSheet('Умумий статистик ҳисобот',overviewRows,[7,38,14,14,7,38,14,14]);overviewSheet['!merges']=[{s:{r:0,c:0},e:{r:0,c:7}}];overviewSheet['!autofilter']={ref:`A1:H${overviewRows.length}`};
+  for(let row=8;row<overviewRows.length;row++)for(const column of [3,7]){const cell=overviewSheet[XLSX.utils.encode_cell({r:row,c:column})];if(cell?.t==='n')cell.z='0.00%';}
 
   const mahallaNames=['Самарқанд','Ўзбек','Катта-равот','Ачамайли','Наврўз','Маданият','Жўробод','Чавлисой','Бунёдкор','Бешкапа','Қўлдоштепа','Дўстлик','Бўка','Қўчқорсўйган','Қулдироқ','Янгиқўрғон','Паркент','Кийикчи','Истиқлол','Мой-тепа','Жағалбайли','Янги-обод','Чўлобод','Бўстон','Новобод','Қорақўйли','Олтиш','Ўрта-тепа','Қорақудуқ','Хўжақўрғон','Тошлоқ','Даштобод','Кўкорол','Мирзабек','Ровот','Бахмал','Янги-ҳаёт','Рамадон'];
-  const mahallaRows=[['БЎКА ТУМАНИ МАҲАЛЛАЛАРИ (38 ТА МФЙ) КЕСИМИДА ЙИҒМА ЖАДВАЛ','','','','','','','','','','','','','',''],['Ҳар бир маҳалла бўйича кўрсаткичлар тўғридан-тўғри анкеталар базасидан ҳисобланади','','','','','','','','','','','','','',''],['','','','','','','','','','','','','','',''],['№','Маҳалла (МФЙ) номи','Жами ёшлар','Эркак','Аёл','14–17 ёш','18–25 ёш','26–30 ёш','Мактаб','Профессионал таълим','Олий таълим','Ишсиз','Норасмий банд','Ижтимоий реестр','Ногирон']];
-  mahallaNames.forEach((name,i)=>{const rows=forms.filter(f=>(f.mahalla||'')===name||f.mahalla?.toLowerCase()===name.toLowerCase());const age=(range)=>rows.filter(f=>{const value=calculateAge(f.birthDate);return value!==null&&(range==='14-17'?value>=14&&value<=17:range==='18-25'?value>=18&&value<=25:value>=26&&value<=30)}).length;mahallaRows.push([i+1,name,rows.length,rows.filter(f=>f.gender==='Erkak').length,rows.filter(f=>f.gender==='Ayol').length,age('14-17'),age('18-25'),age('26-30'),rows.filter(f=>f.educationType==='Umumiy o‘rta ta’lim').length,rows.filter(f=>f.educationType==='Professional ta’lim').length,rows.filter(f=>f.educationType==='Oliy ta’lim'||f.educationType==='Oliy ta’limdan keyingi').length,rows.filter(f=>f.employmentStatus==='Ishsiz').length,rows.filter(f=>f.employmentStatus==='Norasmi band'||f.employmentStatus==='Норасмий банд').length,rows.filter(f=>f.registryMember===true||f.registryMember==='true').length,rows.filter(f=>!!f.disabilityGroup).length])});
+  const mahallaRows=[['МАҲАЛЛАЛАР КЕСИМИДА ЙИҒМА ЖАДВАЛ','','','','','','','','','','','','','',''],['Ҳар бир маҳалла бўйича кўрсаткичлар тўғридан-тўғри анкеталар базасидан ҳисобланади','','','','','','','','','','','','','',''],['','','','','','','','','','','','','','',''],['№','Маҳалла (МФЙ) номи','Жами ёшлар','Эркак','Аёл','14–17 ёш','18–25 ёш','26–30 ёш','Мактаб','Профессионал таълим','Олий таълим','Ишсиз','Норасмий банд','Ижтимоий реестр','Ногирон']];
+  const normalizeMahalla=value=>String(value||'').trim().toLowerCase().replace(/[‘’ʼ'`\s-]/g,'');
+  const latinNames=GEOGRAPHY.mahallas['Bo‘ka tumani'];
+  const groups=mahallaNames.map((name,index)=>({name,aliases:[normalizeMahalla(name),normalizeMahalla(latinNames[index])],forms:[]}));
+  const bukaDistricts=new Set(['Bo‘ka','Bo‘ka tumani','Бўка','Бўка тумани'].map(normalizeMahalla));
+  const extraGroups=new Map();
+  for(const form of forms){const name=String(form.mahalla||'').trim()||'Ko‘rsatilmagan',key=normalizeMahalla(name),district=String(form.district||'').trim(),region=String(form.region||'').trim();let group=(!district||bukaDistricts.has(normalizeMahalla(district)))?groups.find(item=>item.aliases.includes(key)):null;if(!group){const location=JSON.stringify([normalizeMahalla(region),normalizeMahalla(district),key]);group=extraGroups.get(location);if(!group){group={name:district?`${name} (${district}${region?', '+region:''})`:name,aliases:[],forms:[]};extraGroups.set(location,group);groups.push(group)}}group.forms.push(form)}
+  groups.forEach(({name,forms:rows},i)=>{const age=(range)=>rows.filter(f=>{const value=calculateAge(f.birthDate);return value!==null&&(range==='14-17'?value>=14&&value<=17:range==='18-25'?value>=18&&value<=25:value>=26&&value<=30)}).length;mahallaRows.push([i+1,name,rows.length,rows.filter(f=>f.gender==='Erkak').length,rows.filter(f=>f.gender==='Ayol').length,age('14-17'),age('18-25'),age('26-30'),rows.filter(f=>f.educationType==='Umumiy o‘rta ta’lim').length,rows.filter(f=>f.educationType==='Professional ta’lim').length,rows.filter(f=>f.educationType==='Oliy ta’lim'||f.educationType==='Oliy ta’limdan keyingi').length,rows.filter(f=>f.employmentStatus==='Ishsiz').length,rows.filter(f=>f.employmentStatus==='Norasmi band'||f.employmentStatus==='Норасмий банд').length,rows.filter(f=>f.registryMember===true||f.registryMember==='true').length,rows.filter(f=>!!f.disabilityGroup).length])});
   const mahallaSheet=addSheet('Маҳаллалар кесимида',mahallaRows,[7,24,12,10,10,12,12,12,10,16,12,10,14,16,10]);mahallaSheet['!merges']=[{s:{r:0,c:0},e:{r:0,c:14}},{s:{r:1,c:0},e:{r:1,c:14}}];mahallaSheet['!autofilter']={ref:`A4:O${mahallaRows.length}`};
 
   const youthHeaders=['№','Ф.И.Ш.','Жинси','МФЙ номи','Кўча ва уй манзили','Рўйхат тури','Туғилган санаси','Ёши','Ёш тоифаси','Телефон рақами','Паспорт / ID-карта ва ЖШШИР','Ҳарбий хизмат ҳолати','Бандлик асосий тоифаси','Бандлик батафсил тури','Чет давлат / Ташкилот','Тадбиркорлик / Ўзини банд қилиш','Таълим ҳолати','Муассаса тури','Таълим даражаси ва ички йўналиш','Ўқув муассасаси, мутахассислик ва босқич','2027-йил битирувчиси','Қизиқиш йўналиши','Қизиқиш тури (батафсил)','Ижтимоий тоифаси (устувор)','Ногиронлик гуруҳи','Ижтимоий реестрда','Тавсия этиладиган ёрдам','Мос тушувчи ижтимоий тоифа (ВМ-78)'];
-  const youthRows=[['ТОШКЕНТ ВИЛОЯТИ БЎКА ТУМАНИ — «ЁШЛАР БАЛАНСИ» АНКЕТА МАЪЛУМОТЛАРИ','','','','','','','','','','','','','','','','','','','','','','','','',''],['Ҳисобот санаси: '+new Date().toISOString().slice(0,10)+' | Фильтр ҳолати: '+(mode==='filtered'?'Танланган филтр':'Барча МФЙ, Барча ёшлар, Барча таълим, Барча бандлик, Барча жинслар'),'','','','','','','','','','','','','','','','','','','','','','','',''],['I. УМУМИЙ МАЪЛУМОТЛАР','','','','','','','','','','II. БАНДЛИК ҲОЛАТИ','','','','III. ТАЪЛИМ МАЪЛУМОТИ','','','','IV. ҚИЗИҚИШЛАРИ','V. ИЖТИМОИЙ ҲОЛАТИ','VI. ИЖТИМОИЙ РЕЕСТР'],youthHeaders];
+  const youthRows=[['«ЁШЛАР БАЛАНСИ» — АНКЕТА МАЪЛУМОТЛАРИ','','','','','','','','','','','','','','','','','','','','','','','','',''],['Ҳисобот санаси: '+new Date().toISOString().slice(0,10)+' | Фильтр ҳолати: '+(mode==='filtered'?'Танланган филтр':'Барча МФЙ, Барча ёшлар, Барча таълим, Барча бандлик, Барча жинслар'),'','','','','','','','','','','','','','','','','','','','','','','',''],['I. УМУМИЙ МАЪЛУМОТЛАР','','','','','','','','','','II. БАНДЛИК ҲОЛАТИ','','','','III. ТАЪЛИМ МАЪЛУМОТИ','','','','IV. ҚИЗИҚИШЛАРИ','V. ИЖТИМОИЙ ҲОЛАТИ','VI. ИЖТИМОИЙ РЕЕСТР'],youthHeaders];
   forms.forEach((form,i)=>{
     const age=calculateAge(form.birthDate)??'';
     const group=age>=14&&age<=17?'14-17':age>=18&&age<=25?'18-25':age>=26&&age<=30?'26-30':'Бошқа';
     const employmentDetails=[form.workWish,form.migrationStatus,form.migrationPurpose].filter(Boolean).join(' / ');
     const businessDetails=form.otherOfficialType||'';
     const educationDetails=[form.educationType,form.generalEducationType,form.professionalEducationType,form.higherEducationLevel,form.postgraduateInstitution,form.postgraduateSpeciality].filter(Boolean).join(' / ');
-    youthRows.push([i+1,form.fullName||'',form.gender||'',form.mahalla||'',`${form.street||''}${form.house?', '+form.house+'-уй':''}${form.apartment?', хонадон '+form.apartment:''}`,form.residenceStatus||'',form.birthDate||'',age,group,form.phone||'',`${form.passport||''} / ${form.pinfl||''}`,form.militaryStatus?`${form.militaryStatus}${form.militaryWish?` (${form.militaryWish})`:''}${form.militaryTerm?`, ${form.militaryTerm}`:''}`:'—',form.employmentStatus||'',employmentDetails||'—',form.migrationCountry||'—',businessDetails||'—',form.educationStatus||'',form.institutionType||'—',educationDetails||'—',`${form.educationInstitution||''}${form.course?', '+form.course:''}${form.speciality?', '+form.speciality:''}`,form.graduate2027Type||(form.graduate2027?'Ҳа':'Йўқ'),form.interests||'',[form.sportInterest,form.interestOther].filter(Boolean).join(' / ')||'—',form.socialCategory||'',form.disabilityGroup||'',form.registryMember?'Ҳа':'Йўқ',form.assistanceType||'—',form.socialCategoryRegister||'—']);
+    youthRows.push([i+1,form.fullName||'',form.gender||'',form.mahalla||'',`${form.street||''}${form.house?', '+form.house+'-уй':''}${form.apartment?', хонадон '+form.apartment:''}`,form.residenceStatus||'',form.birthDate||'',age,group,form.phone||'',`${form.passport||''} / ${form.pinfl||''}`,form.militaryStatus?`${form.militaryStatus}${form.militaryWish?` (${form.militaryWish})`:''}${form.militaryTerm?`, ${form.militaryTerm}`:''}`:'—',form.employmentStatus||'',employmentDetails||'—',form.migrationCountry||'—',businessDetails||'—',form.educationStatus||'',form.institutionType||'—',educationDetails||'—',`${form.educationInstitution||''}${form.course?', '+form.course:''}${form.speciality?', '+form.speciality:''}`,form.graduate2027Type||(isTrue(form.graduate2027)?'Ҳа':'Йўқ'),form.interests||'',[form.sportInterest,form.interestOther].filter(Boolean).join(' / ')||'—',form.socialCategory||'',form.disabilityGroup||'',isTrue(form.registryMember)?'Ҳа':'Йўқ',form.assistanceType||'—',form.socialCategoryRegister||'—']);
   });
   youthRows.push(['ЖАМИ',`${forms.length} нафар ёш`,'','','','','','','','','','','','','','','','','','','','','','','','']);
   const youthSheet=addSheet('Ёшлар рўйхати (Анкета)',youthRows,[7,28,12,18,24,14,14,8,12,20,26,18,22,25,20,24,18,18,28,32,14,24,24,28,18,18,28,34]);youthSheet['!merges']=[{s:{r:0,c:0},e:{r:0,c:27}},{s:{r:1,c:0},e:{r:1,c:27}}];youthSheet['!autofilter']={ref:`A4:AB${youthRows.length}`};

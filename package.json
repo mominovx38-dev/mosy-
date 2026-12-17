@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node server-admin.js",
     "dev": "node server-admin.js",
+    "test": "node --test",
     "build:win": "npm run build:electron",
     "build:electron": "electron-builder --win portable"
   },
