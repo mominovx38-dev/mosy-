@@ -14,7 +14,9 @@ const USERS = path.join(DATA, 'users.json');
 const FORMS = path.join(DATA, 'forms.json');
 const PEOPLE = path.join(DATA, 'people.json');
 const SETTINGS = path.join(DATA, 'settings.json');
+const USER_SETTINGS = path.join(DATA, 'user-settings.json');
 const REFERRALS = path.join(DATA, 'referrals.json');
+const SESSIONS = path.join(DATA, 'sessions.json');
 fs.mkdirSync(DATA, { recursive: true });
 
 const read = (file, fallback) => fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : fallback;
@@ -55,6 +57,13 @@ function repairLegacyBirthDates() {
 }
 repairLegacyBirthDates();
 const sessions = new Map();
+const sessionExpiryMs = 12 * 60 * 60 * 1000;
+for (const item of read(SESSIONS, [])) {
+  if (item.expiresAt > Date.now()) sessions.set(item.token, { ...item.user, expiresAt: item.expiresAt });
+}
+function saveSessions() {
+  write(SESSIONS, [...sessions.entries()].map(([token, session]) => { const { expiresAt, ...user }=session; return { token, user, expiresAt }; }));
+}
 const hash = password => { const salt = crypto.randomBytes(16).toString('hex'); return `${salt}:${crypto.pbkdf2Sync(password, salt, 100000, 32, 'sha256').toString('hex')}`; };
 const verify = (password, stored) => { if (!stored?.includes(':')) return false; const [salt, expected] = stored.split(':'); const actual = crypto.pbkdf2Sync(password, salt, 100000, 32, 'sha256').toString('hex'); return expected.length === actual.length && crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(actual)); };
 
@@ -64,8 +73,12 @@ app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'public', 'admin.ht
 app.use('/assets', express.static(path.join(__dirname, 'public')));
 app.use(express.static(path.join(__dirname, 'public')));
 
-function auth(req, res, next) { const token = req.headers.authorization?.replace(/^Bearer /, '') || req.query.token; const user = token && sessions.get(token); if (!user) return res.status(401).json({ error: 'Tizimga kirish kerak' }); req.user = user; next(); }
+function auth(req, res, next) { const token = req.headers.authorization?.replace(/^Bearer /, '') || req.query.token; const session = token && sessions.get(token); if (!session || session.expiresAt <= Date.now()) { if(token&&session)sessions.delete(token);saveSessions();return res.status(401).json({ error: 'Sessiya tugagan. Tizimga qayta kiring.' }); } const account=read(USERS,[]).find(item=>item.id===session.id);if(!account||!account.active){sessions.delete(token);saveSessions();return res.status(401).json({error:'Hisob faol emas. Administratorga murojaat qiling.'})}req.user = {id:account.id,login:account.login,name:account.name,role:account.role,editLimit:account.editLimit??3,mahalla:account.mahalla||''}; next(); }
 function admin(req, res, next) { if (!['superadmin', 'admin'].includes(req.user.role)) return res.status(403).json({ error: 'Administrator huquqi kerak' }); next(); }
+function isAdmin(user) { return ['superadmin','admin'].includes(user.role); }
+function visibleForms(user, forms=read(FORMS,[])) { return isAdmin(user) ? forms : forms.filter(form=>form.createdBy===user.login); }
+function findVisibleForm(user,id) { return visibleForms(user).find(form=>String(form.id)===String(id)); }
+function createSession(user) { const token=crypto.randomBytes(32).toString('hex'); sessions.set(token,{...user,expiresAt:Date.now()+sessionExpiryMs}); saveSessions(); return token; }
 
 app.post('/api/register', (req, res) => {
   const users = read(USERS, []);
@@ -76,7 +89,8 @@ app.post('/api/register', (req, res) => {
   const user = { id: Date.now(), login, password: hash(String(req.body.password)), name: String(req.body.name || '').trim(), role: first ? 'superadmin' : 'operator', active: first, pending: !first, region: req.body.region || '', district: req.body.district || '', mahalla: req.body.mahalla || '', editLimit: Number(req.body.editLimit ?? 3), faceDescriptor: Array.isArray(req.body.faceDescriptor) ? req.body.faceDescriptor : null, faceImage: req.body.faceImage || '', faceRegisteredAt: req.body.faceRegisteredAt || null, createdAt: new Date().toISOString() };
   users.push(user); write(USERS, users);
   if (first) {
-    const token = crypto.randomBytes(32).toString('hex'); sessions.set(token, { id: user.id, login: user.login, name: user.name, role: user.role, editLimit: 999, mahalla: user.mahalla });
+    const session = { id: user.id, login: user.login, name: user.name, role: user.role, editLimit: 999, mahalla: user.mahalla };
+    const token = createSession(session);
     return res.json({ token, approved: true, user: sessions.get(token) });
   }
   res.json({ approved: false, message: 'Ro‘yxatdan o‘tildi. Administrator tasdig‘i kutilmoqda.' });
@@ -89,20 +103,19 @@ app.post('/api/login', (req, res) => {
   if (!user) return res.status(401).json({ error: 'Login yoki parol noto‘g‘ri' });
   if (!user.active) return res.status(403).json({ error: 'Hisob hali administrator tomonidan tasdiqlanmagan' });
   if (!verify(String(req.body.password || ''), user.password)) return res.status(401).json({ error: 'Login yoki parol noto‘g‘ri' });
-  const token = crypto.randomBytes(32).toString('hex');
   const session = { id: user.id, login: user.login, name: user.name, role: user.role, editLimit: user.editLimit ?? 3, mahalla: user.mahalla || '' };
-  sessions.set(token, session); res.json({ token, user: session });
+  const token = createSession(session); res.json({ token, user: session });
 });
 app.post('/api/users/:id/face', auth, admin, (req, res) => { const users=read(USERS,[]); const index=users.findIndex(user=>String(user.id)===req.params.id); if(index<0)return res.status(404).json({error:'Foydalanuvchi topilmadi'}); users[index].faceDescriptor=Array.isArray(req.body.descriptor)?req.body.descriptor:null; users[index].faceImage=req.body.image||''; users[index].faceRegisteredAt=req.body.registeredAt||new Date().toISOString(); write(USERS,users); res.json({ok:true,faceRegisteredAt:users[index].faceRegisteredAt}); });
 app.delete('/api/users/:id/face', auth, admin, (req, res) => { const users=read(USERS,[]); const index=users.findIndex(user=>String(user.id)===req.params.id); if(index<0)return res.status(404).json({error:'Foydalanuvchi topilmadi'}); users[index].faceDescriptor=null; users[index].faceImage=''; users[index].faceRegisteredAt=null; write(USERS,users); res.json({ok:true}); });
 
 function euclidean(a,b){if(!Array.isArray(a)||!Array.isArray(b)||a.length!==b.length)return Infinity;let sum=0;for(let i=0;i<a.length;i++)sum+=(a[i]-b[i])**2;return Math.sqrt(sum)}
-app.post('/api/face-login', (req, res) => { const descriptor=req.body.descriptor; if(!Array.isArray(descriptor)||descriptor.length<128)return res.status(400).json({error:'Yuz namunasini o‘qing'}); const users=read(USERS,[]).filter(user=>user.active&&Array.isArray(user.faceDescriptor)); let best=null,distance=Infinity; for(const user of users){const d=euclidean(descriptor,user.faceDescriptor);if(d<distance){distance=d;best=user}} if(!best||distance>0.48)return res.status(401).json({error:'Yuz tanilmadi',distance}); const token=crypto.randomBytes(32).toString('hex'); const session={id:best.id,login:best.login,name:best.name,role:best.role,editLimit:best.editLimit??3,mahalla:best.mahalla||''};sessions.set(token,session);res.json({token,user:session,distance}); });
+app.post('/api/face-login', (req, res) => { const descriptor=req.body.descriptor; if(!Array.isArray(descriptor)||descriptor.length<128)return res.status(400).json({error:'Yuz namunasini o‘qing'}); const users=read(USERS,[]).filter(user=>user.active&&Array.isArray(user.faceDescriptor)); let best=null,distance=Infinity; for(const user of users){const d=euclidean(descriptor,user.faceDescriptor);if(d<distance){distance=d;best=user}} if(!best||distance>0.48)return res.status(401).json({error:'Yuz tanilmadi',distance}); const session={id:best.id,login:best.login,name:best.name,role:best.role,editLimit:best.editLimit??3,mahalla:best.mahalla||''};const token=createSession(session);res.json({token,user:session,distance}); });
 
-app.post('/api/logout', auth, (req, res) => { for (const [token, user] of sessions) if (user.id === req.user.id) sessions.delete(token); res.json({ ok: true }); });
+app.post('/api/logout', auth, (req, res) => { for (const [token, user] of sessions) if (user.id === req.user.id) sessions.delete(token); saveSessions(); res.json({ ok: true }); });
 app.get('/api/me', auth, (req, res) => res.json(req.user));
 
-app.get('/api/users', auth, admin, (req, res) => res.json(read(USERS, []).map(({ password, ...user }) => user)));
+app.get('/api/users', auth, admin, (req, res) => res.json(read(USERS, []).map(({ password, faceDescriptor, ...user }) => ({...user,faceLinked:Array.isArray(faceDescriptor)&&faceDescriptor.length>0}))));
 app.post('/api/users', auth, admin, (req, res) => {
   const users = read(USERS, []); const login = String(req.body.login || '').trim().toLowerCase();
   if (users.some(user => user.login.toLowerCase() === login)) return res.status(409).json({ error: 'Bu login band' });
@@ -116,20 +129,64 @@ app.put('/api/users/:id', auth, admin, (req, res) => {
   if (users[index].active) users[index].pending = false;
   write(USERS, users); const { password, ...safe } = users[index]; res.json(safe);
 });
+app.post('/api/users/:id/password', auth, (req,res)=>{
+  const users=read(USERS,[]);const target=users.find(user=>String(user.id)===req.params.id);if(!target)return res.status(404).json({error:'Foydalanuvchi topilmadi'});
+  const self=target.id===req.user.id;if(!self&&!isAdmin(req.user))return res.status(403).json({error:'Boshqa xodim parolini faqat administrator almashtira oladi'});
+  const newPassword=String(req.body.newPassword||'');if(newPassword.length<8)return res.status(400).json({error:'Yangi parol kamida 8 ta belgidan iborat bo‘lsin'});
+  if(self&&!verify(String(req.body.currentPassword||''),target.password))return res.status(403).json({error:'Joriy parol noto‘g‘ri'});
+  target.password=hash(newPassword);write(USERS,users);const currentToken=req.headers.authorization?.replace(/^Bearer /,'');for(const [sessionToken,session] of sessions){if(session.id===target.id&&sessionToken!==currentToken)sessions.delete(sessionToken)}saveSessions();res.json({ok:true,message:'Parol yangilandi'});
+});
 app.delete('/api/users/:id', auth, admin, (req, res) => { if (req.params.id === '1') return res.status(400).json({ error: 'Bosh administratorni o‘chirish mumkin emas' }); write(USERS, read(USERS, []).filter(user => String(user.id) !== req.params.id)); res.json({ ok: true }); });
 
-app.get('/api/settings', auth, (req, res) => res.json(read(SETTINGS, { streets: [], interests: [], socialCategories: [], telegramBotToken: '', telegramChatId: '', gmailUser: '', gmailPassword: '', gmailTo: '' })));
-app.post('/api/settings', auth, admin, (req, res) => { write(SETTINGS, req.body); res.json({ ok: true }); });
+function legacySettingsOwner() { return read(USERS,[]).find(user=>user.role==='superadmin')?.id; }
+function userSettings(user, all=read(USER_SETTINGS,{})) {
+  const saved=all[String(user.id)];
+  if(saved)return saved;
+  return user.id===legacySettingsOwner()?read(SETTINGS,{}):{};
+}
+function telegramIdentity(value) {
+  const chat=String(value||'').trim();
+  return /^-?\d+$/.test(chat)?BigInt(chat).toString():chat.toLowerCase();
+}
+function botIdentity(value) {
+  const token=String(value||'').trim();
+  const match=/^(\d+):/.exec(token);
+  return match?BigInt(match[1]).toString():token;
+}
+app.get('/api/settings', auth, (req, res) => {
+  const settings=userSettings(req.user);
+  const {streets=[],interests=[],socialCategories=[],telegramBotToken='',telegramChatId=''}=settings;
+  const result={streets,interests,socialCategories,telegramBotToken,telegramChatId};
+  if(isAdmin(req.user))for(const key of ['gmailUser','gmailPassword','gmailTo'])result[key]=settings[key]||'';
+  res.json(result);
+});
+app.post('/api/settings', auth, (req, res) => {
+  const all=read(USER_SETTINGS,{}),previous=userSettings(req.user,all);
+  const token=String(req.body.telegramBotToken??previous.telegramBotToken??'').trim();
+  const chat=String(req.body.telegramChatId??previous.telegramChatId??'').trim();
+  if(Boolean(token)!==Boolean(chat))return res.status(400).json({error:'Telegram bot tokeni va chat ID birgalikda kiritilishi kerak'});
+  for(const other of read(USERS,[])){
+    if(other.id===req.user.id)continue;
+    const saved=userSettings(other,all);
+    if(token&&saved.telegramBotToken&&botIdentity(token)===botIdentity(saved.telegramBotToken))return res.status(409).json({error:'Bu Telegram bot boshqa xodimga ulangan'});
+    if(chat&&saved.telegramChatId&&telegramIdentity(chat)===telegramIdentity(saved.telegramChatId))return res.status(409).json({error:'Bu Telegram chat ID boshqa xodimga ulangan'});
+  }
+  const next={...previous,telegramBotToken:token,telegramChatId:chat};
+  for(const key of ['streets','interests','socialCategories'])if(req.body[key]!==undefined){if(!Array.isArray(req.body[key])||!req.body[key].every(value=>typeof value==='string'))return res.status(400).json({error:'Kriteriyalar ro‘yxati noto‘g‘ri'});next[key]=req.body[key];}
+  if(isAdmin(req.user))for(const key of ['gmailUser','gmailPassword','gmailTo'])if(req.body[key]!==undefined)next[key]=String(req.body[key]||'').trim();
+  all[String(req.user.id)]=next;write(USER_SETTINGS,all);res.json({ok:true});
+});
 
-app.get('/api/people', auth, (req, res) => res.json(read(PEOPLE, [])));
+function visiblePeople(user) { const people=read(PEOPLE,[]);return isAdmin(user)?people:people.filter(person=>person.createdBy===user.login); }
+app.get('/api/people', auth, (req, res) => res.json(visiblePeople(req.user)));
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 app.post('/api/import', auth, admin, upload.single('file'), (req, res) => {
   try { if (!req.file) return res.status(400).json({ error: 'Fayl tanlanmagan' }); const workbook = XLSX.read(req.file.buffer, { type: 'buffer', cellDates: true }); const rows = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], { defval: '' }); const get = (row, keys) => { for (const key of keys) { const found = Object.keys(row).find(k => normalize(k) === normalize(key)); if (found) return String(row[found] ?? '').trim(); } return ''; }; const people = read(PEOPLE, []); const keys = new Set(people.map(p => normalize(p.pinfl || p.passport)).filter(Boolean)); let imported = 0; for (const row of rows) { const person = { fullName:get(row,['F.I.Sh','FISH','Ф.И.О']), pinfl:get(row,['JSHSHIR','PINFL','ЖШШИР']), passport:get(row,['Passport','Pasport','ID karta','Паспорт']), birthDate:get(row,['Tugilgan sana','Дата рождения']), gender:get(row,['Jinsi','Пол']), region:get(row,['Hudud','Viloyat']), district:get(row,['Tuman','Tuman shahar','Район']), mahalla:get(row,['MFY','Mahalla']), street:get(row,['Kocha','Улица']), house:get(row,['Uy']), apartment:get(row,['Xona']), phone:get(row,['Telefon','Telefon raqami']) }; const key = normalize(person.pinfl || person.passport); if (key && !keys.has(key)) { keys.add(key); people.push(person); imported++; } } write(PEOPLE, people); res.json({ imported, total: people.length }); } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
-app.get('/api/forms', auth, (req, res) => res.json(read(FORMS, [])));
+app.get('/api/forms', auth, (req, res) => res.json(visibleForms(req.user)));
 app.get('/api/stats', auth, (req, res) => {
-  const forms = read(FORMS, []); const people = read(PEOPLE, []); const today = new Date().toISOString().slice(0, 10);
+  const forms = visibleForms(req.user); const people=isAdmin(req.user)?visiblePeople(req.user):forms; const today = new Date().toISOString().slice(0, 10);
   const count = key => Object.entries(forms.reduce((map, form) => { const value = form[key] || 'Ko‘rsatilmagan'; map[value] = (map[value] || 0) + 1; return map; }, {})).sort((a,b) => b[1] - a[1]);
   res.json({ people:people.length, forms:forms.length, today:forms.filter(form => String(form.createdAt || '').startsWith(today)).length, gender:count('gender'), educationType:count('educationType'), educationStatus:count('educationStatus'), employmentStatus:count('employmentStatus'), socialCategory:count('socialCategory'), disabilityGroup:count('disabilityGroup'), interests:count('interests'), region:count('region'), district:count('district'), mahalla:count('mahalla'), street:count('street') });
 });
@@ -139,15 +196,15 @@ app.post('/api/forms', auth, (req, res) => {
   const age = calculateAge(req.body.birthDate);
   if (age === null || age < 14 || age > 30) return res.status(422).json({ error: 'Tug‘ilgan sana noto‘g‘ri. Yosh 14–30 oralig‘ida bo‘lishi kerak.' });
   if (identity && forms.some(form => normalize(form.pinfl || form.passport) === identity)) return res.status(409).json({ error: 'Bu shaxsning anketasi allaqachon mavjud' });
-  const saved = { id:Date.now(), createdAt:new Date().toISOString(), editCount:0, createdBy:req.user.login, status:'Qabul qilinmagan', ...req.body }; forms.push(saved); write(FORMS, forms);
+  const saved = { ...req.body, id:Date.now(), createdAt:new Date().toISOString(), editCount:0, createdBy:req.user.login, status:'Qabul qilinmagan' }; forms.push(saved); write(FORMS, forms);
   res.json(saved);
 });
-app.put('/api/forms/:id', auth, (req, res) => { const forms = read(FORMS, []); const index = forms.findIndex(form => String(form.id) === req.params.id); if (index < 0) return res.status(404).json({ error: 'Anketa topilmadi' }); if(req.body.birthDate!==undefined){const age=calculateAge(req.body.birthDate);if(age===null||age<14||age>30)return res.status(422).json({error:'Tug‘ilgan sana noto‘g‘ri. Yosh 14–30 oralig‘ida bo‘lishi kerak.'})} const limit = req.user.role === 'superadmin' ? 999 : req.user.editLimit ?? 3; if ((forms[index].editCount || 0) >= limit) return res.status(403).json({ error: `Tahrirlash limiti tugadi: ${limit} marta` }); const updates={...req.body}; for(const key of ['registryMember','graduate2027'])if(updates[key]!==undefined)updates[key]=updates[key]===true||updates[key]==='true'; forms[index] = { ...forms[index], ...updates, editCount:(forms[index].editCount || 0)+1, updatedAt:new Date().toISOString(), updatedBy:req.user.login }; write(FORMS, forms); res.json(forms[index]); });
+app.put('/api/forms/:id', auth, (req, res) => { const forms = read(FORMS, []); const index = forms.findIndex(form => String(form.id) === req.params.id); if (index < 0 || (!isAdmin(req.user)&&forms[index].createdBy!==req.user.login)) return res.status(404).json({ error: 'Anketa topilmadi' }); if(req.body.birthDate!==undefined){const age=calculateAge(req.body.birthDate);if(age===null||age<14||age>30)return res.status(422).json({error:'Tug‘ilgan sana noto‘g‘ri. Yosh 14–30 oralig‘ida bo‘lishi kerak.'})} const limit = req.user.role === 'superadmin' ? 999 : req.user.editLimit ?? 3; if ((forms[index].editCount || 0) >= limit) return res.status(403).json({ error: `Tahrirlash limiti tugadi: ${limit} marta` }); const updates={...req.body}; for(const key of ['id','createdBy','createdAt','editCount','updatedBy','updatedAt'])delete updates[key]; for(const key of ['registryMember','graduate2027'])if(updates[key]!==undefined)updates[key]=updates[key]===true||updates[key]==='true'; forms[index] = { ...forms[index], ...updates, editCount:(forms[index].editCount || 0)+1, updatedAt:new Date().toISOString(), updatedBy:req.user.login }; write(FORMS, forms); res.json(forms[index]); });
 app.delete('/api/forms/:id', auth, admin, (req, res) => { write(FORMS, read(FORMS, []).filter(form => String(form.id) !== req.params.id)); res.json({ ok:true }); });
 
-app.post('/api/referrals/:id/send', auth, (req, res) => { const forms = read(FORMS, []); const form = forms.find(item => String(item.id) === req.params.id); if (!form) return res.status(404).json({ error:'Anketa topilmadi' }); const referrals = read(REFERRALS, []); const referral={ id:Date.now(), formId:form.id, mahalla:req.body.mahalla || form.mahalla, note:req.body.note || '', sentBy:req.user.login, status:'Yuborildi', createdAt:new Date().toISOString() }; referrals.push(referral); write(REFERRALS, referrals); form.status='Mahallaga yuborildi'; write(FORMS, forms); res.json(referral); });
-app.get('/api/referrals', auth, (req, res) => res.json(read(REFERRALS, [])));
-app.put('/api/referrals/:id/accept', auth, (req, res) => { const referrals=read(REFERRALS, []); const referral=referrals.find(item=>String(item.id)===req.params.id); if(!referral)return res.status(404).json({error:'Yuborish topilmadi'}); referral.status='Qabul qilindi'; referral.acceptedBy=req.user.login; referral.acceptedAt=new Date().toISOString(); write(REFERRALS, referrals); const forms=read(FORMS, []); const form=forms.find(item=>String(item.id)===String(referral.formId)); if(form){form.status='Mahalladan qabul qilindi';write(FORMS,forms);} res.json(referral); });
+app.post('/api/referrals/:id/send', auth, (req, res) => { const forms = read(FORMS, []); const form = findVisibleForm(req.user,req.params.id); if (!form) return res.status(404).json({ error:'Anketa topilmadi' }); const referrals = read(REFERRALS, []); const referral={ id:Date.now(), formId:form.id, mahalla:req.body.mahalla || form.mahalla, note:req.body.note || '', sentBy:req.user.login, status:'Yuborildi', createdAt:new Date().toISOString() }; referrals.push(referral); write(REFERRALS, referrals); const stored=forms.find(item=>item.id===form.id);stored.status='Mahallaga yuborildi';write(FORMS, forms); res.json(referral); });
+app.get('/api/referrals', auth, (req, res) => res.json(isAdmin(req.user)?read(REFERRALS,[]):read(REFERRALS,[]).filter(referral=>referral.sentBy===req.user.login)));
+app.put('/api/referrals/:id/accept', auth, (req, res) => { const referrals=read(REFERRALS, []); const referral=referrals.find(item=>String(item.id)===req.params.id&&(isAdmin(req.user)||item.sentBy===req.user.login)); if(!referral)return res.status(404).json({error:'Yuborish topilmadi'}); referral.status='Qabul qilindi'; referral.acceptedBy=req.user.login; referral.acceptedAt=new Date().toISOString(); write(REFERRALS, referrals); const forms=read(FORMS, []); const form=forms.find(item=>String(item.id)===String(referral.formId)); if(form){form.status='Mahalladan qabul qilindi';write(FORMS,forms);} res.json(referral); });
 
 function createPdf(form) {
   return new Promise((resolve, reject) => {
@@ -247,7 +304,7 @@ function createPdf(form) {
 }
 
 app.get('/api/forms/:id/view', auth, (req,res)=>{
-  const form=read(FORMS,[]).find(item=>String(item.id)===req.params.id);
+  const form=findVisibleForm(req.user,req.params.id);
   if(!form)return res.status(404).send('Anketa topilmadi');
   return res.redirect(`/api/forms/${form.id}/print-full?token=${encodeURIComponent(req.query.token || '')}`);
   const escape=value=>String(value||'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -257,7 +314,7 @@ app.get('/api/forms/:id/view', auth, (req,res)=>{
 });
 
 app.get('/api/forms/:id/print', auth, (req,res)=>{
-  const form=read(FORMS,[]).find(item=>String(item.id)===req.params.id);
+  const form=findVisibleForm(req.user,req.params.id);
   if(!form)return res.status(404).send('Anketa topilmadi');
   const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
   const fields=(pairs)=>pairs.map(([label,value])=>`<div class="field"><b>${esc(label)}</b><span>${esc(value||'—')}</span></div>`).join('');
@@ -268,7 +325,7 @@ app.get('/api/forms/:id/print', auth, (req,res)=>{
 });
 
 app.get('/api/forms/:id/print-full', auth, (req,res)=>{
-  const form=read(FORMS,[]).find(item=>String(item.id)===req.params.id);
+  const form=findVisibleForm(req.user,req.params.id);
   if(!form)return res.status(404).send('Anketa topilmadi');
   const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
   const groups=[
@@ -283,11 +340,11 @@ app.get('/api/forms/:id/print-full', auth, (req,res)=>{
   res.type('html').send(html);
 });
 
-app.get('/api/forms/:id/pdf', auth, async (req,res)=>{ const form=read(FORMS,[]).find(item=>String(item.id)===req.params.id); if(!form)return res.status(404).send('Topilmadi'); const pdf=await createPdf(form); res.setHeader('Content-Type','application/pdf');res.setHeader('Content-Disposition',req.query.preview==='1'?`inline; filename="anketa-${form.id}.pdf"`:`attachment; filename="anketa-${form.id}.pdf"`);res.send(pdf); });
-app.post('/api/forms/:id/send-all', auth, async (req,res)=>{ const form=read(FORMS,[]).find(item=>String(item.id)==req.params.id); if(!form)return res.status(404).json({error:'Anketa topilmadi'}); const settings=read(SETTINGS,{}); const pdf=await createPdf(form); const sent=[]; const errors=[]; if(settings.gmailUser&&settings.gmailPassword&&settings.gmailTo){try{const transport=nodemailer.createTransport({host:'smtp.gmail.com',port:465,secure:true,auth:{user:settings.gmailUser,pass:settings.gmailPassword}});await transport.sendMail({from:`MOS Yoshlar 2027 <${settings.gmailUser}>`,to:settings.gmailTo,subject:`Raqamli hatlov — ${form.fullName}`,text:`F.I.Sh.: ${form.fullName}\nJSHSHIR: ${form.pinfl||'-'}\nTelefon: ${form.phone||'-'}`,attachments:[{filename:`anketa-${form.fullName}-${form.id}.pdf`,content:pdf,contentType:'application/pdf'}]});sent.push('Gmail');}catch(error){errors.push(`Gmail: ${error.message}`)}} if(settings.telegramBotToken&&settings.telegramChatId){try{const formData=new FormData();formData.append('chat_id',settings.telegramChatId);formData.append('caption',`MOS Yoshlar 2027\n${form.fullName}\nJSHSHIR: ${form.pinfl||'-'}\nTelefon: ${form.phone||'-'}`);formData.append('document',new Blob([pdf],{type:'application/pdf'}),`anketa-${form.fullName}-${form.id}.pdf`);const response=await fetch(`https://api.telegram.org/bot${settings.telegramBotToken}/sendDocument`,{method:'POST',body:formData});if(!response.ok)throw new Error('Telegram xatosi yoki bot tokeni noto‘g‘ri');sent.push('Telegram');}catch(error){errors.push(`Telegram: ${error.message}`)}} res.json({ok:sent.length>0,sent,errors}); });
+app.get('/api/forms/:id/pdf', auth, async (req,res)=>{ const form=findVisibleForm(req.user,req.params.id); if(!form)return res.status(404).send('Topilmadi'); const pdf=await createPdf(form); res.setHeader('Content-Type','application/pdf');res.setHeader('Content-Disposition',req.query.preview==='1'?`inline; filename="anketa-${form.id}.pdf"`:`attachment; filename="anketa-${form.id}.pdf"`);res.send(pdf); });
+app.post('/api/forms/:id/send-all', auth, async (req,res)=>{ const form=findVisibleForm(req.user,req.params.id); if(!form)return res.status(404).json({error:'Anketa topilmadi'}); const settings=userSettings(req.user); const pdf=await createPdf(form); const sent=[]; const errors=[]; if(isAdmin(req.user)&&settings.gmailUser&&settings.gmailPassword&&settings.gmailTo){try{const transport=nodemailer.createTransport({host:'smtp.gmail.com',port:465,secure:true,auth:{user:settings.gmailUser,pass:settings.gmailPassword}});await transport.sendMail({from:`MOS Yoshlar 2027 <${settings.gmailUser}>`,to:settings.gmailTo,subject:`Raqamli hatlov — ${form.fullName}`,text:`F.I.Sh.: ${form.fullName}\nJSHSHIR: ${form.pinfl||'-'}\nTelefon: ${form.phone||'-'}`,attachments:[{filename:`anketa-${form.fullName}-${form.id}.pdf`,content:pdf,contentType:'application/pdf'}]});sent.push('Gmail');}catch(error){errors.push(`Gmail: ${error.message}`)}} if(settings.telegramBotToken&&settings.telegramChatId){try{const formData=new FormData();formData.append('chat_id',settings.telegramChatId);formData.append('caption',`MOS Yoshlar 2027\n${form.fullName}\nJSHSHIR: ${form.pinfl||'-'}\nTelefon: ${form.phone||'-'}`);formData.append('document',new Blob([pdf],{type:'application/pdf'}),`anketa-${form.fullName}-${form.id}.pdf`);const response=await fetch(`https://api.telegram.org/bot${settings.telegramBotToken}/sendDocument`,{method:'POST',body:formData});if(!response.ok)throw new Error('Telegram xatosi yoki bot tokeni noto‘g‘ri');sent.push('Telegram');}catch(error){errors.push(`Telegram: ${error.message}`)}} res.json({ok:sent.length>0,sent,errors}); });
 
 function getReportForms(req) {
-  const source = read(FORMS, []);
+  const source = visibleForms(req.user);
   const { mahalla, ageGroup, educationType, employmentStatus, gender, socialCategory, dateFrom, dateTo, interest, region, district, street, residenceStatus, educationStatus, institutionType, educationSubtype, militaryStatus, militaryWish, militaryTerm, workWish, migrationStatus, migrationPurpose, otherOfficialType, sportInterest, disabilityGroup, registryMember, graduate2027 } = req.query;
   return source.filter(form => {
     if (region && form.region !== region) return false;
@@ -396,9 +453,30 @@ function buildReport(forms) {
 
 app.get('/api/report/stats', auth, (req, res) => res.json(buildReport(getReportForms(req))));
 
+function buildAreaRows(forms) {
+  const grouped=new Map();
+  for(const form of forms){
+    const region=form.region||'Ko‘rsatilmagan',district=form.district||'Ko‘rsatilmagan',mahalla=form.mahalla||'Ko‘rsatilmagan';
+    const key=JSON.stringify([region,district,mahalla]);
+    if(!grouped.has(key))grouped.set(key,{region,district,mahalla,total:0,male:0,female:0,age14to17:0,age18to25:0,age26to30:0,school:0,professional:0,higher:0,unemployed:0,registry:0});
+    const row=grouped.get(key),age=calculateAge(form.birthDate);row.total++;
+    if(form.gender==='Erkak')row.male++;if(form.gender==='Ayol')row.female++;
+    if(age>=14&&age<=17)row.age14to17++;else if(age>=18&&age<=25)row.age18to25++;else if(age>=26&&age<=30)row.age26to30++;
+    if(form.educationType==='Umumiy o‘rta ta’lim')row.school++;
+    if(form.educationType==='Professional ta’lim')row.professional++;
+    if(form.educationType==='Oliy ta’lim'||form.educationType==='Oliy ta’limdan keyingi')row.higher++;
+    if(String(form.employmentStatus||'').toLowerCase().includes('ishsiz'))row.unemployed++;
+    if(form.registryMember===true||form.registryMember==='true')row.registry++;
+  }
+  return [...grouped.values()].sort((a,b)=>a.region.localeCompare(b.region,'uz')||a.district.localeCompare(b.district,'uz')||a.mahalla.localeCompare(b.mahalla,'uz'));
+}
+function filteredAreaRows(req){const filters=['region','district','mahalla'];return buildAreaRows(visibleForms(req.user)).filter(row=>filters.every(key=>!req.query[key]||row[key]===req.query[key]));}
+app.get('/api/report/areas',auth,admin,(req,res)=>{const rows=filteredAreaRows(req);res.json({rows,summary:{areas:rows.length,total:rows.reduce((sum,row)=>sum+row.total,0),male:rows.reduce((sum,row)=>sum+row.male,0),female:rows.reduce((sum,row)=>sum+row.female,0),higher:rows.reduce((sum,row)=>sum+row.higher,0)}})});
+app.get('/api/report/areas.xlsx',auth,admin,(req,res)=>{const rows=filteredAreaRows(req);const worksheet=XLSX.utils.json_to_sheet(rows.map(row=>({Viloyat:row.region,'Tuman / shahar':row.district,'Mahalla (MFY)':row.mahalla,'Jami yoshlar':row.total,Erkak:row.male,Ayol:row.female,'14–17':row.age14to17,'18–25':row.age18to25,'26–30':row.age26to30,Maktab:row.school,Professional:row.professional,'Oliy ta’lim':row.higher,Ishsiz:row.unemployed,Reyestr:row.registry})));worksheet['!cols']=[{wch:22},{wch:24},{wch:28},...Array(10).fill({wch:14})];const workbook=XLSX.utils.book_new();XLSX.utils.book_append_sheet(workbook,worksheet,'Tuman va MFY');res.setHeader('Content-Type','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');res.setHeader('Content-Disposition','attachment; filename="tuman-mfy-tahlili.xlsx"');res.send(XLSX.write(workbook,{type:'buffer',bookType:'xlsx'}));});
+
 app.get('/api/report/xlsx', auth, (req, res) => {
   const mode = String(req.query.mode || 'all');
-  const forms = mode === 'filtered' ? getReportForms(req) : read(FORMS, []);
+  const forms = mode === 'filtered' ? getReportForms(req) : visibleForms(req.user);
   const report = buildReport(forms);
   const workbook = XLSX.utils.book_new();
   const addSheet = (name, rows, widths) => { const ws=XLSX.utils.aoa_to_sheet(rows); if(widths)ws['!cols']=widths.map(w=>({wch:w})); XLSX.utils.book_append_sheet(workbook,ws,name); return ws; };
@@ -444,6 +522,11 @@ app.get('/api/report/xlsx', auth, (req, res) => {
   });
   youthRows.push(['ЖАМИ',`${forms.length} нафар ёш`,'','','','','','','','','','','','','','','','','','','','','','','','']);
   const youthSheet=addSheet('Ёшлар рўйхати (Анкета)',youthRows,[7,28,12,18,24,14,14,8,12,20,26,18,22,25,20,24,18,18,28,32,14,24,24,28,18,18,28,34]);youthSheet['!merges']=[{s:{r:0,c:0},e:{r:0,c:27}},{s:{r:1,c:0},e:{r:1,c:27}}];youthSheet['!autofilter']={ref:`A4:AB${youthRows.length}`};
+
+  const allFields=[...new Set(forms.flatMap(form=>Object.keys(form)))];
+  const allRows=[allFields,...forms.map(form=>allFields.map(field=>{const value=form[field];return value===null||value===undefined?'':typeof value==='object'?JSON.stringify(value):value;}))];
+  const allSheet=addSheet('Анкета барча майдонлар',allRows,allFields.map(()=>20));
+  if(allFields.length)allSheet['!autofilter']={ref:XLSX.utils.encode_range({s:{r:0,c:0},e:{r:allRows.length-1,c:allFields.length-1}})};
 
   const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
