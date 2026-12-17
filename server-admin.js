@@ -106,7 +106,7 @@ app.post('/api/forms', auth, (req, res) => {
   const saved = { id:Date.now(), createdAt:new Date().toISOString(), editCount:0, createdBy:req.user.login, status:'Qabul qilinmagan', ...req.body }; forms.push(saved); write(FORMS, forms);
   res.json(saved);
 });
-app.put('/api/forms/:id', auth, (req, res) => { const forms = read(FORMS, []); const index = forms.findIndex(form => String(form.id) === req.params.id); if (index < 0) return res.status(404).json({ error: 'Anketa topilmadi' }); const limit = req.user.role === 'superadmin' ? 999 : req.user.editLimit ?? 3; if ((forms[index].editCount || 0) >= limit) return res.status(403).json({ error: `Tahrirlash limiti tugadi: ${limit} marta` }); forms[index] = { ...forms[index], ...req.body, editCount:(forms[index].editCount || 0)+1, updatedAt:new Date().toISOString(), updatedBy:req.user.login }; write(FORMS, forms); res.json(forms[index]); });
+app.put('/api/forms/:id', auth, (req, res) => { const forms = read(FORMS, []); const index = forms.findIndex(form => String(form.id) === req.params.id); if (index < 0) return res.status(404).json({ error: 'Anketa topilmadi' }); const limit = req.user.role === 'superadmin' ? 999 : req.user.editLimit ?? 3; if ((forms[index].editCount || 0) >= limit) return res.status(403).json({ error: `Tahrirlash limiti tugadi: ${limit} marta` }); const updates={...req.body}; for(const key of ['registryMember','graduate2027'])if(updates[key]!==undefined)updates[key]=updates[key]===true||updates[key]==='true'; forms[index] = { ...forms[index], ...updates, editCount:(forms[index].editCount || 0)+1, updatedAt:new Date().toISOString(), updatedBy:req.user.login }; write(FORMS, forms); res.json(forms[index]); });
 app.delete('/api/forms/:id', auth, admin, (req, res) => { write(FORMS, read(FORMS, []).filter(form => String(form.id) !== req.params.id)); res.json({ ok:true }); });
 
 app.post('/api/referrals/:id/send', auth, (req, res) => { const forms = read(FORMS, []); const form = forms.find(item => String(item.id) === req.params.id); if (!form) return res.status(404).json({ error:'Anketa topilmadi' }); const referrals = read(REFERRALS, []); const referral={ id:Date.now(), formId:form.id, mahalla:req.body.mahalla || form.mahalla, note:req.body.note || '', sentBy:req.user.login, status:'Yuborildi', createdAt:new Date().toISOString() }; referrals.push(referral); write(REFERRALS, referrals); form.status='Mahallaga yuborildi'; write(FORMS, forms); res.json(referral); });
@@ -114,25 +114,98 @@ app.get('/api/referrals', auth, (req, res) => res.json(read(REFERRALS, [])));
 app.put('/api/referrals/:id/accept', auth, (req, res) => { const referrals=read(REFERRALS, []); const referral=referrals.find(item=>String(item.id)===req.params.id); if(!referral)return res.status(404).json({error:'Yuborish topilmadi'}); referral.status='Qabul qilindi'; referral.acceptedBy=req.user.login; referral.acceptedAt=new Date().toISOString(); write(REFERRALS, referrals); const forms=read(FORMS, []); const form=forms.find(item=>String(item.id)===String(referral.formId)); if(form){form.status='Mahalladan qabul qilindi';write(FORMS,forms);} res.json(referral); });
 
 function createPdf(form) {
-  return new Promise((resolve,reject)=>{
-    const doc=new PDFDocument({size:'A4',margin:36,bufferPages:true});
-    const chunks=[];
-    doc.on('data',chunk=>chunks.push(chunk));doc.on('end',()=>resolve(Buffer.concat(chunks)));doc.on('error',reject);
-    const fonts=['C:\\Windows\\Fonts\\arial.ttf','C:\\Windows\\Fonts\\arialuni.ttf','C:\\Windows\\Fonts\\segoeui.ttf'];
-    const font=fonts.find(file=>fs.existsSync(file));
-    if(font){doc.registerFont('Blank',font);doc.registerFont('BlankBold',font);doc.font('Blank');}
-    const section=title=>{doc.moveDown(0.18);doc.rect(36,doc.y,523,18).fill('#dfeaf4').fillColor('#111827');doc.fontSize(9).font(font?'BlankBold':'Helvetica-Bold').text(title,42,doc.y-14,{width:510})};
-    const pair=(leftLabel,leftValue,rightLabel,rightValue)=>{const y=doc.y;const h=32;doc.rect(36,y,523,h).stroke();doc.moveTo(297.5,y).lineTo(297.5,y+h).stroke();doc.fontSize(8).font(font?'BlankBold':'Helvetica-Bold').text(leftLabel,42,y+5,{width:248,continued:false});doc.font(font?'Blank':'Helvetica').text(leftValue||'—',42,y+17,{width:248,ellipsis:true});doc.font(font?'BlankBold':'Helvetica-Bold').text(rightLabel,304,y+5,{width:248,continued:false});doc.font(font?'Blank':'Helvetica').text(rightValue||'—',304,y+17,{width:248,ellipsis:true});doc.moveDown(0.7)};
-    const full=(label,value)=>{const y=doc.y,h=32;doc.rect(36,y,523,h).stroke();doc.fontSize(8).font(font?'BlankBold':'Helvetica-Bold').text(label,42,y+5,{width:510});doc.font(font?'Blank':'Helvetica').text(value||'—',42,y+17,{width:510,ellipsis:true});doc.moveDown(0.7)};
+  return new Promise((resolve, reject) => {
+    const doc = new PDFDocument({ size: 'A4', margin: 18, bufferPages: true });
+    const chunks = [];
+    doc.on('data', chunk => chunks.push(chunk));
+    doc.on('end', () => resolve(Buffer.concat(chunks)));
+    doc.on('error', reject);
 
-    doc.fontSize(16).font(font?'BlankBold':'Helvetica-Bold').text('“ЁШлар БАЛАНСИ”ни шакллантириш бўйича АНКЕТА (14-30 ёш)',{align:'center'});
-    doc.moveDown(0.18).fontSize(9).font(font?'Blank':'Helvetica').text(`MOS YOSHlar agentligi | 2027 raqamli hatlov | № ${form.id}`,{align:'right'});
-    section('I. УМУМИЙ МАЪЛУМОТЛАР');full('1. Ф.И.Ш.',form.fullName);pair('1.1. Жинси',`${form.gender||'—'} (${form.gender==='Erkak'?'☒ Эркак  ☐ Аёл':'☐ Эркак  ☒ Аёл'})`,'3. Туғилган санаси',form.birthDate);pair('4. Телефон',form.phone,'5. Паспорт / ID-карта',form.passport);full('5.1. ЖШШИР',form.pinfl);pair('Ҳудуд',form.region,'Туман / шаҳар',form.district);pair('МФЙ',form.mahalla,'Кўча / уй / хонадон',[form.street,form.house,form.apartment].filter(Boolean).join(' / '));full('2. Яшаш манзили ҳоли',form.residenceStatus||'—');
-    section('II. БАНДЛИК ҲОЛАТИ');pair('Бандлик холати',form.employmentStatus,'Ишлаш истаги',form.workWish);pair('Миграция',form.migrationStatus,'Қайси чет давлат',form.migrationCountry);
-    section('III. ТАЪЛИМ МАЪЛУМОТИ');pair('Таълим ҳолати',form.educationStatus,'Таълим тури',form.educationType);pair('Муассаса',form.educationInstitution,'Мутахассислик',form.speciality);pair('Босқич',form.course,'2027-йил битирувчиси',form.graduate2027?'☒ Ха':'☐ Ха');
-    section('IV. ҚИЗИҚИШЛАРИ БЎЙИЧА');full('19. Йўналиш',form.interests);full('Изоҳ',form.interestOther);
-    section('V. ИЖТИМОИЙ ҲОЛАТИ');pair('Ижтимоий тоифа',form.socialCategory,'Ногиронлик гуруҳи',form.disabilityGroup);
-    section('VI. ИЖТИМОИЙ РЕЕСТРДАГИ ОИЛА ФАРЗАНДИ');pair('Ижтимоий реестрда',form.registryMember?'☒ Ха  ☐ Йўқ':'☐ Ха  ☒ Йўқ','Ёрдам тури',form.assistanceType);full('Мос ижтимоий тоифа',form.socialCategoryRegister);
+    const fontPath = ['C:\\Windows\\Fonts\\arial.ttf', 'C:\\Windows\\Fonts\\segoeui.ttf'].find(file => fs.existsSync(file));
+    if (fontPath) doc.registerFont('Form', fontPath);
+    const regular = fontPath ? 'Form' : 'Helvetica';
+    const bold = fontPath ? 'Form' : 'Helvetica-Bold';
+    const left = 18;
+    const width = 559;
+    const gap = 8;
+    const colWidth = (width - gap) / 2;
+    const bottom = 832;
+    let y = 18;
+
+    const fitPage = height => {
+      if (y + height > bottom) {
+        doc.addPage({ size: 'A4', margin: 18 });
+        y = 18;
+      }
+    };
+    const section = title => {
+      fitPage(18);
+      doc.rect(left, y, width, 15).fill('#e6ebf2');
+      doc.fillColor('#111827').font(bold).fontSize(8).text(title, left + 6, y + 3, { width: width - 12, lineBreak: false });
+      y += 17;
+    };
+    const field = (label, value, x, cellWidth) => {
+      const labelFontSize = 6.8;
+      const valueFontSize = 7.2;
+      const pad = 3;
+      const innerWidth = cellWidth - pad * 2;
+      const labelHeight = doc.font(bold).fontSize(labelFontSize).heightOfString(label, { width: innerWidth });
+      const valueText = String(value ?? '').trim() || '—';
+      const valueHeight = doc.font(regular).fontSize(valueFontSize).heightOfString(valueText, { width: innerWidth });
+      const cellHeight = Math.max(20, labelHeight + valueHeight + 3 * pad + 1);
+      fitPage(cellHeight);
+      doc.rect(x, y, cellWidth, cellHeight).strokeColor('#aeb7c1').lineWidth(0.5).stroke();
+      doc.fillColor('#111827').font(bold).fontSize(labelFontSize).text(label, x + pad, y + pad, { width: innerWidth });
+      doc.font(regular).fontSize(valueFontSize).text(valueText, x + pad, y + pad + labelHeight + 1, { width: innerWidth });
+      return cellHeight;
+    };
+    const pair = (label1, value1, label2, value2) => {
+      const startY = y;
+      const h1 = field(label1, value1, left, colWidth);
+      y = startY;
+      const h2 = field(label2, value2, left + colWidth + gap, colWidth);
+      y = startY + Math.max(h1, h2) + 1;
+    };
+    const full = (label, value) => { const h = field(label, value, left, width); y += h + 1; };
+    const yesNo = (value, yes='Ha', no='Yo‘q') => value === true || value === 'true' ? `[X] ${yes}  [ ] ${no}` : `[ ] ${yes}  [X] ${no}`;
+
+    doc.fillColor('#111827').font(bold).fontSize(12).text('“Ёшлар баланси”ни шакллантириш бўйича АНКЕТА (14–30 ёш)', { align: 'center', width });
+    y = doc.y + 3;
+    doc.font(regular).fontSize(7).text(`2027 йил | Анкета № ${form.id} | Сана: ${String(form.createdAt || '').slice(0, 10)}`, { align: 'right', width });
+    y = doc.y + 3;
+
+    section('I. УМУМИЙ МАЪЛУМОТЛАР');
+    full('1. Ф.И.Ш.', form.fullName);
+    pair('1.1. Жинси', form.gender === 'Erkak' ? '[X] Эркак  [ ] Аёл' : '[ ] Эркак  [X] Аёл', '3. Туғилган санаси (кун/ой/йил)', form.birthDate);
+    full('2. Яшаш манзили', `${form.region || ''}, ${form.district || ''}, ${form.mahalla || ''}, ${form.street || ''}, уй ${form.house || ''}, хонадон ${form.apartment || ''}`);
+    full('Рўйхат тури', form.residenceStatus);
+    pair('4. Телефон рақами (+998)', form.phone, '5. Паспорт / ID-карта рақами', form.passport);
+    full('5.1. ЖШШИР (ПИНФЛ)', form.pinfl);
+
+    section('II. БАНДЛИК ҲОЛАТИ');
+    pair('6. Ҳарбий хизмат ҳолати (эркакларга)', form.militaryStatus, '6.1. Ҳарбий хизматга бориш истаги', `${form.militaryWish || '—'}${form.militaryTerm ? `, ${form.militaryTerm}` : ''}`);
+    pair('7–17. Асосий бандлик ҳолати', form.employmentStatus, '8. Ишлаш истаги йўқ сабаби', form.workWish);
+    pair('16. Миграция тури ва мақсади', `${form.migrationStatus || '—'} / ${form.migrationPurpose || '—'}`, 'Қайси чет давлат', form.migrationCountry);
+    full('17. Бошқа расмий тармоқ', form.otherOfficialType);
+
+    section('III. ТАЪЛИМ МАЪЛУМОТИ');
+    pair('18. Таълим ҳолати', form.educationStatus, 'Муассаса тури', form.institutionType);
+    pair('18. Таълим даражаси', form.educationType, '18.1. Умумий ўрта таълим', form.generalEducationType);
+    pair('18.2. Профессионал таълим', form.professionalEducationType, '18.3. Олий таълим босқичи', form.higherEducationLevel);
+    pair('18.4. Докторантура муассасаси', form.postgraduateInstitution, 'Докторантура мутахассислиги', form.postgraduateSpeciality);
+    pair('Муассаса номи', form.educationInstitution, 'Мутахассислик', form.speciality);
+    pair('Босқичи (синфи)', form.course, '18.5. 2027 йил битирувчиси', form.graduate2027Type || yesNo(form.graduate2027));
+
+    section('IV. ҚИЗИҚИШЛАРИ БЎЙИЧА');
+    pair('19. Асосий йўналиш', form.interests, 'Спорт бўйича йўналиш', form.sportInterest);
+    full('Бошқа йўналиш / изоҳ', form.interestOther);
+
+    section('V. ИЖТИМОИЙ ҲОЛАТИ (устувор тоифа)');
+    pair('20. Ижтимоий тоифа', form.socialCategory, 'Ногиронлик гуруҳи', form.disabilityGroup);
+
+    section('VI. ИЖТИМОИЙ РЕЕСТРДАГИ ОИЛА ФАРЗАНДИ');
+    pair('Ижтимоий реестрдаги оила фарзанди', yesNo(form.registryMember), 'Тавсия этиладиган ёрдам тури', form.assistanceType);
+    full('Мос ижтимоий тоифа (ВМ-78-сон қарор)', form.socialCategoryRegister);
     doc.end();
   });
 }
@@ -140,10 +213,38 @@ function createPdf(form) {
 app.get('/api/forms/:id/view', auth, (req,res)=>{
   const form=read(FORMS,[]).find(item=>String(item.id)===req.params.id);
   if(!form)return res.status(404).send('Anketa topilmadi');
+  return res.redirect(`/api/forms/${form.id}/print-full?token=${encodeURIComponent(req.query.token || '')}`);
   const escape=value=>String(value||'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const check=(a,b)=>a===b?'☒':'☐';
   const html=`<!doctype html><html lang="uz-Cyrl"><head><meta charset="utf-8"><title>Anketa ${escape(form.fullName)}</title><style>@page{size:A4;margin:10mm}@media print{button{display:none}.page{box-shadow:none}}body{margin:0;background:#e8edf2;font-family:"Segoe UI",Arial,sans-serif;color:#111}.toolbar{position:sticky;top:0;background:#102a43;color:#fff;padding:10px 20px;text-align:right}.toolbar button{border:0;border-radius:5px;background:#176ea5;color:#fff;padding:9px 13px;margin-left:6px}.page{width:210mm;min-height:297mm;margin:10mm auto;background:#fff;padding:12mm 13mm;box-sizing:border-box;box-shadow:0 8px 30px #8e9aa5}.title{text-align:center;font-size:16px;font-weight:800;margin:0}.sub{text-align:right;font-size:10px;margin:8px 0}.section{background:#e8edf5;text-align:center;font-weight:800;padding:7px;margin:10px 0 4px}.row{display:grid;grid-template-columns:1fr 1fr;border:1px solid #aeb7c1;border-bottom:0}.row:last-child{border-bottom:1px solid #aeb7c1}.cell{border-right:1px solid #aeb7c1;padding:6px 8px;font-size:11px;min-height:28px}.cell:last-child{border-right:0}.wide{grid-column:1/-1}.label{font-weight:800}.value{border-bottom:1px solid #777;display:inline-block;min-width:140px;padding:1px 4px}.list{display:grid;grid-template-columns:1fr 1fr;gap:4px 14px;padding:6px 8px;border:1px solid #aeb7c1;border-bottom:0;font-size:11px}.list:last-child{border-bottom:1px solid #aeb7c1}</style></head><body><div class="toolbar"><button onclick="window.print()">Chop etish / PDF</button><button onclick="window.close()">Yopish</button></div><div class="page"><p class="title">“ЁШлар БАЛАНСИ”ни шакллантириш бўйича АНКЕТА (14-30 ёш)</p><p class="sub">MOS YOSHlar agentligi | 2027 raqamli hatlov | № ${escape(form.id)}</p><div class="section">I. УМУМИЙ МАЪЛУМОТЛАР</div><div class="row"><div class="cell wide"><span class="label">1. Ф.И.Ш.</span> <span class="value">${escape(form.fullName)}</span></div></div><div class="row"><div class="cell"><span class="label">1.1. Жинси:</span> Эркак ${check(form.gender,'Erkak')}  Аёл ${check(form.gender,'Ayol')}</div><div class="cell"><span class="label">3. Туғилган санаси:</span> <span class="value">${escape(form.birthDate)}</span></div></div><div class="row"><div class="cell"><span class="label">4. Телефон:</span> <span class="value">${escape(form.phone)}</span></div><div class="cell"><span class="label">5. Паспорт / ID-карта:</span> <span class="value">${escape(form.passport)}</span></div></div><div class="row"><div class="cell wide"><span class="label">5.1. ЖШШИР:</span> <span class="value">${escape(form.pinfl)}</span></div></div><div class="row"><div class="cell"><span class="label">Ҳудуд:</span> <span class="value">${escape(form.region)}</span></div><div class="cell"><span class="label">Туман / шаҳар:</span> <span class="value">${escape(form.district)}</span></div></div><div class="row"><div class="cell"><span class="label">МФЙ:</span> <span class="value">${escape(form.mahalla)}</span></div><div class="cell"><span class="label">Кўча / уй / хонадон:</span> <span class="value">${escape([form.street,form.house,form.apartment].filter(Boolean).join(' / '))}</span></div></div><div class="row"><div class="cell wide"><span class="label">Ro‘yxat holati:</span> Доимий ${check(form.residenceStatus,'Doimiy')}  Вақтинча ${check(form.residenceStatus,'Vaqtincha')}  Рўйхатдан ўтмаган ${check(form.residenceStatus,'Ro‘yxatdan o‘tmagan')}</div></div><div class="section">II. БАНДЛИК ҲОЛАТИ</div><div class="list"><div><b>7-17. Бандлик:</b> ${escape(form.employmentStatus)}</div><div><b>Ишлаш истаги:</b> ${escape(form.workWish)}</div><div><b>Миграция:</b> ${escape(form.migrationStatus)}</div><div><b>Қайси чет давлат:</b> ${escape(form.migrationCountry)}</div></div><div class="section">III. ТАЪЛИМ МАЪЛУМОТИ</div><div class="row"><div class="cell"><span class="label">18. Таълим ҳолати:</span> <span class="value">${escape(form.educationStatus)}</span></div><div class="cell"><span class="label">Таълим тури:</span> <span class="value">${escape(form.educationType)}</span></div></div><div class="row"><div class="cell"><span class="label">Муассаса:</span> <span class="value">${escape(form.educationInstitution)}</span></div><div class="cell"><span class="label">Мутахассислик:</span> <span class="value">${escape(form.speciality)}</span></div></div><div class="row"><div class="cell"><span class="label">Босқич:</span> <span class="value">${escape(form.course)}</span></div><div class="cell"><span class="label">2027-йил битирувчиси:</span> ${form.graduate2027?'☒':'☐'} Ha / ${form.graduate2027?'☐':'☒'} Yo‘q</div></div><div class="section">IV. ҚИЗИҚИШЛАРИ БЎЙИЧА</div><div class="row"><div class="cell wide"><span class="label">19. Йўналиш:</span> <span class="value">${escape(form.interests)}</span><br><span class="label">Изоҳ:</span> <span class="value">${escape(form.interestOther)}</span></div></div><div class="section">V. ИЖТИМОИЙ ҲОЛАТИ</div><div class="row"><div class="cell"><span class="label">20. Ижтимоий тоифа:</span> <span class="value">${escape(form.socialCategory)}</span></div><div class="cell"><span class="label">Ногиронлик гуруҳи:</span> <span class="value">${escape(form.disabilityGroup)}</span></div></div><div class="section">VI. ИЖТИМОИЙ РЕЕСТРДАГИ ОИЛА ФАРЗАНДИ</div><div class="row"><div class="cell"><span class="label">Реестрда:</span> Ха ${form.registryMember?'☒':'☐'}  Йўқ ${form.registryMember?'☐':'☒'}</div><div class="cell"><span class="label">Ёрдам тури:</span> <span class="value">${escape(form.assistanceType)}</span></div></div><div class="row"><div class="cell wide"><span class="label">Мос ижтимоий тоифа:</span> <span class="value">${escape(form.socialCategoryRegister)}</span></div></div></div></body></html>`;
   res.setHeader('Content-Type','text/html; charset=utf-8');res.send(html);
+});
+
+app.get('/api/forms/:id/print', auth, (req,res)=>{
+  const form=read(FORMS,[]).find(item=>String(item.id)===req.params.id);
+  if(!form)return res.status(404).send('Anketa topilmadi');
+  const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+  const fields=(pairs)=>pairs.map(([label,value])=>`<div class="field"><b>${esc(label)}</b><span>${esc(value||'—')}</span></div>`).join('');
+  const section=(title,pairs)=>`<section><h2>${esc(title)}</h2><div class="grid">${fields(pairs)}</div></section>`;
+  const yesNo=form.registryMember===true||form.registryMember==='true'?'[X] Ҳа    [ ] Йўқ':'[ ] Ҳа    [X] Йўқ';
+  const html=`<!doctype html><html lang="uz"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Anketa — ${esc(form.fullName)}</title><style>@page{size:A4;margin:9mm}*{box-sizing:border-box}body{margin:0;background:#e8edf2;color:#111;font-family:Arial,"Segoe UI",sans-serif}.toolbar{position:sticky;top:0;background:#102a43;color:#fff;text-align:right;padding:9px 18px}.toolbar button{margin-left:7px;border:0;border-radius:4px;padding:8px 13px;background:#176ea5;color:#fff;font-weight:bold}.sheet{width:210mm;min-height:297mm;margin:10px auto;background:#fff;padding:9mm;box-shadow:0 3px 20px #aab4bf}.title{text-align:center;font-size:15px;font-weight:bold;margin:0 0 5px}.meta{text-align:right;font-size:9px;margin:0 0 6px}section{margin:5px 0 0;break-inside:avoid}h2{font-size:10px;text-align:center;background:#e6ebf2;padding:4px;margin:0;border:1px solid #aeb7c1}.grid{display:grid;grid-template-columns:1fr 1fr}.field{min-height:30px;border:1px solid #aeb7c1;border-top:0;padding:3px 5px;display:flex;flex-direction:column;justify-content:center;overflow-wrap:anywhere;break-inside:avoid}.field:nth-child(odd):last-child{grid-column:1/-1}.field b{font-size:8px}.field span{font-size:9px;white-space:pre-wrap;overflow-wrap:anywhere}.actions{display:flex;gap:8px;justify-content:flex-end;margin-bottom:8px}@media print{body{background:#fff}.toolbar{display:none}.sheet{width:auto;min-height:0;margin:0;padding:0;box-shadow:none}}</style></head><body><div class="toolbar"><button onclick="window.print()">Chop etish / PDF</button><button onclick="window.close()">Yopish</button></div><main class="sheet"><p class="title">“Ёшлар баланси”ни шакллантириш бўйича АНКЕТА (14–30 ёш)</p><p class="meta">2027 рақамли хатлов | № ${esc(form.id)} | ${esc(String(form.createdAt||'').slice(0,10))}</p>${section('I. УМУМИЙ МАЪЛУМОТЛАР', [['1. Ф.И.Ш.',form.fullName],['1.1. Жинси',form.gender],['2. Ҳудуд',form.region],['Туман (шаҳар)',form.district],['МФЙ',form.mahalla],['Кўча',form.street],['Уй / хонадон',[form.house,form.apartment].filter(Boolean).join(' / ')],['Рўйхат тури',form.residenceStatus],['3. Туғилган сана',form.birthDate],['4. Телефон рақами',form.phone],['5. Паспорт / ID-карта рақами',form.passport],['5.1. ЖШШИР (ПИНФЛ)',form.pinfl]])}${section('II. БАНДЛИК ҲОЛАТИ', [['6. Ҳарбий хизмат ҳолати',form.militaryStatus],['6.1. Бориш истаги',form.militaryWish],['Хизмат муддати',form.militaryTerm],['7–17. Асосий бандлик',form.employmentStatus],['8. Ишламаслик сабаби',form.workWish],['16. Миграция ҳолати',form.migrationStatus],['Миграция мақсади',form.migrationPurpose],['Қайси чет давлат',form.migrationCountry],['17. Тадбиркор/фермер/ўзини банд',form.otherOfficialType]])}${section('III. ТАЪЛИМ МАЪЛУМОТИ', [['18. Таълим ҳолати',form.educationStatus],['Муассаса тури',form.institutionType],['Таълим даражаси',form.educationType],['18.1. Умумий ўрта таълим',form.generalEducationType],['18.2. Профессионал таълим',form.professionalEducationType],['18.3. Олий таълим босқичи',form.higherEducationLevel],['18.4. Докторантура муассасаси',form.postgraduateInstitution],['Докторантура мутахассислиги',form.postgraduateSpeciality],['Таълим муассасаси',form.educationInstitution],['Мутахассислиги',form.speciality],['Босқичи (синфи)',form.course],['18.5. 2027 йил битирувчиси',form.graduate2027Type||((form.graduate2027)?'Ҳа':'Йўқ')]])}${section('IV. ҚИЗИҚИШЛАРИ БЎЙИЧА', [['19. Асосий йўналиш',form.interests],['Спорт тури',form.sportInterest],['Бошқа йўналиш / изоҳ',form.interestOther]])}${section('V. ИЖТИМОИЙ ҲОЛАТИ (устувор тоифа)', [['20. Ижтимоий тоифа',form.socialCategory],['Ногиронлик гуруҳи',form.disabilityGroup]])}${section('VI. ИЖТИМОИЙ РЕЕСТРДАГИ ОИЛА ФАРЗАНДИ', [['Ижтимоий реестрда',yesNo],['Тавсия этиладиган ёрдам тури',form.assistanceType],['Мос ижтимоий тоифа (ВМ-78-сон қарор)',form.socialCategoryRegister]])}</main></body></html>`;
+  res.type('html').send(html);
+});
+
+app.get('/api/forms/:id/print-full', auth, (req,res)=>{
+  const form=read(FORMS,[]).find(item=>String(item.id)===req.params.id);
+  if(!form)return res.status(404).send('Anketa topilmadi');
+  const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+  const groups=[
+    ['I. УМУМИЙ МАЪЛУМОТЛАР', [['1. Ф.И.Ш.',form.fullName],['1.1. Жинси',form.gender],['2. Ҳудуд',form.region],['Туман (шаҳар)',form.district],['МФЙ',form.mahalla],['Кўча',form.street],['Уй / хонадон',[form.house,form.apartment].filter(Boolean).join(' / ')],['Рўйхат тури',form.residenceStatus],['3. Туғилган сана',form.birthDate],['4. Телефон',form.phone],['5. Паспорт / ID-карта',form.passport],['5.1. ЖШШИР (ПИНФЛ)',form.pinfl]]],
+    ['II. БАНДЛИК ҲОЛАТИ', [['6. Ҳарбий хизмат ҳолати',form.militaryStatus],['6.1. Бориш истаги',form.militaryWish],['Хизмат муддати',form.militaryTerm],['7–17. Асосий бандлик',form.employmentStatus],['8. Ишламаслик сабаби',form.workWish],['16. Миграция ҳолати',form.migrationStatus],['Миграция мақсади',form.migrationPurpose],['Қайси чет давлат',form.migrationCountry],['17. Бошқа расмий тармоқ',form.otherOfficialType]]],
+    ['III. ТАЪЛИМ МАЪЛУМОТИ', [['18. Таълим ҳолати',form.educationStatus],['Муассаса тури',form.institutionType],['Таълим даражаси',form.educationType],['18.1. Умумий ўрта таълим',form.generalEducationType],['18.2. Профессионал таълим',form.professionalEducationType],['18.3. Олий таълим босқичи',form.higherEducationLevel],['18.4. Докторантура муассасаси',form.postgraduateInstitution],['Докторантура мутахассислиги',form.postgraduateSpeciality],['Муассаса номи',form.educationInstitution],['Мутахассислик',form.speciality],['Босқичи (синфи)',form.course],['18.5. 2027 йил битирувчиси',form.graduate2027Type||(form.graduate2027?'Ҳа':'Йўқ')]]],
+    ['IV. ҚИЗИҚИШЛАРИ БЎЙИЧА', [['19. Асосий йўналиш',form.interests],['Спорт тури',form.sportInterest],['Бошқа йўналиш / изоҳ',form.interestOther]]],
+    ['V. ИЖТИМОИЙ ҲОЛАТИ', [['20. Устувор ижтимоий тоифа',form.socialCategory],['Ногиронлик гуруҳи',form.disabilityGroup]]],
+    ['VI. ИЖТИМОИЙ РЕЕСТРДАГИ ОИЛА ФАРЗАНДИ', [['Реестрда',form.registryMember?'Ҳа':'Йўқ'],['Тавсия этиладиган ёрдам тури',form.assistanceType],['Мос ижтимоий тоифа (ВМ-78)',form.socialCategoryRegister]]]
+  ];
+  const html=`<!doctype html><html lang="uz"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Анкета — ${esc(form.fullName)}</title><style>@page{size:A4;margin:8mm}*{box-sizing:border-box}body{margin:0;color:#111;font-family:Arial,"Segoe UI",sans-serif}.toolbar{position:sticky;top:0;padding:9px 16px;background:#102a43;text-align:right}.toolbar button{border:0;border-radius:4px;padding:8px 12px;margin-left:6px;color:#fff;background:#176ea5;font-weight:bold}.sheet{width:210mm;min-height:297mm;margin:0 auto;padding:7mm}.title{margin:0;text-align:center;font-size:15px}.meta{text-align:right;font-size:8px;margin:4px 0}.section{margin-top:5px;border:1px solid #aeb7c1;background:#e6ebf2;padding:3px;text-align:center;font-size:9px;font-weight:bold;break-after:avoid}.grid{display:grid;grid-template-columns:1fr 1fr}.field{min-height:22px;border:1px solid #aeb7c1;border-top:0;padding:3px 5px;break-inside:avoid;overflow-wrap:anywhere}.field.full{grid-column:1/-1}.field b{display:block;font-size:7px}.field span{display:block;font-size:8px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.15}@media print{.toolbar{display:none}.sheet{width:auto;margin:0;padding:0}}</style></head><body><div class="toolbar"><button onclick="window.print()">Chop etish / PDF</button><button onclick="window.close()">Yopish</button></div><main class="sheet"><h1 class="title">“Ёшлар баланси”ни шакллантириш бўйича АНКЕТА (14–30 ёш)</h1><div class="meta">2027 рақамли хатлов | № ${esc(form.id)} | ${esc(String(form.createdAt||'').slice(0,10))}</div>${groups.map(([title,items])=>`<div class="section">${esc(title)}</div><div class="grid">${items.map(([label,value])=>`<div class="field"><b>${esc(label)}</b><span>${esc(value||'—')}</span></div>`).join('')}</div>`).join('')}</main></body></html>`;
+  res.type('html').send(html);
 });
 
 app.get('/api/forms/:id/pdf', auth, async (req,res)=>{ const form=read(FORMS,[]).find(item=>String(item.id)===req.params.id); if(!form)return res.status(404).send('Topilmadi'); const pdf=await createPdf(form); res.setHeader('Content-Type','application/pdf');res.setHeader('Content-Disposition',req.query.preview==='1'?`inline; filename="anketa-${form.id}.pdf"`:`attachment; filename="anketa-${form.id}.pdf"`);res.send(pdf); });
@@ -151,13 +252,32 @@ app.post('/api/forms/:id/send-all', auth, async (req,res)=>{ const form=read(FOR
 
 function getReportForms(req) {
   const source = read(FORMS, []);
-  const { mahalla, ageGroup, educationType, employmentStatus, gender, socialCategory, dateFrom, dateTo, interest } = req.query;
+  const { mahalla, ageGroup, educationType, employmentStatus, gender, socialCategory, dateFrom, dateTo, interest, region, district, street, residenceStatus, educationStatus, institutionType, educationSubtype, militaryStatus, militaryWish, militaryTerm, workWish, migrationStatus, migrationPurpose, otherOfficialType, sportInterest, disabilityGroup, registryMember, graduate2027 } = req.query;
   return source.filter(form => {
+    if (region && form.region !== region) return false;
+    if (district && form.district !== district) return false;
     if (mahalla && form.mahalla !== mahalla) return false;
+    if (street && form.street !== street) return false;
+    if (residenceStatus && form.residenceStatus !== residenceStatus) return false;
     if (gender && form.gender !== gender) return false;
     if (educationType && form.educationType !== educationType) return false;
+    if (educationStatus && form.educationStatus !== educationStatus) return false;
+    if (institutionType && form.institutionType !== institutionType) return false;
+    if (educationSubtype && ![form.generalEducationType, form.professionalEducationType, form.higherEducationLevel, form.postgraduateSpeciality].includes(educationSubtype)) return false;
     if (employmentStatus && form.employmentStatus !== employmentStatus) return false;
+    if (militaryStatus && form.militaryStatus !== militaryStatus) return false;
+    if (militaryWish && form.militaryWish !== militaryWish) return false;
+    if (militaryTerm && form.militaryTerm !== militaryTerm) return false;
+    if (workWish && form.workWish !== workWish) return false;
+    if (migrationStatus && form.migrationStatus !== migrationStatus) return false;
+    if (migrationPurpose && form.migrationPurpose !== migrationPurpose) return false;
+    if (otherOfficialType && form.otherOfficialType !== otherOfficialType) return false;
+    if (sportInterest && form.sportInterest !== sportInterest) return false;
     if (socialCategory && form.socialCategory !== socialCategory) return false;
+    if (disabilityGroup && form.disabilityGroup !== disabilityGroup) return false;
+    if (registryMember === 'yes' && !(form.registryMember === true || form.registryMember === 'true')) return false;
+    if (registryMember === 'no' && (form.registryMember === true || form.registryMember === 'true')) return false;
+    if (graduate2027 === 'yes' && !form.graduate2027) return false;
     if (interest && form.interests !== interest) return false;
     if (dateFrom && String(form.createdAt || '').slice(0, 10) < dateFrom) return false;
     if (dateTo && String(form.createdAt || '').slice(0, 10) > dateTo) return false;
@@ -185,6 +305,9 @@ function buildReport(forms) {
   const ageGroups = { '14-17': 0, '18-25': 0, '26-30': 0, 'Boshqa yosh': 0 };
   const education = { 'Oliy ta’lim': 0, 'Professional ta’lim': 0, 'Maktab / umumiy o‘rta ta’lim': 0, 'Boshqa': 0 };
   const employment = {};
+  const employmentDetails = {};
+  const educationDetails = {};
+  const interestDetails = {};
   let graduated2027 = 0;
   let studying = 0;
   for (const form of forms) {
@@ -204,9 +327,17 @@ function buildReport(forms) {
     else education['Boshqa']++;
     if (form.graduate2027) graduated2027++;
     if (String(form.educationStatus || '').toLowerCase().includes('o‘qimoqda') || form.educationStatus === 'Tugallanmagan') studying++;
+    for (const [field, map] of [['educationStatus', educationDetails], ['generalEducationType', educationDetails], ['professionalEducationType', educationDetails], ['higherEducationLevel', educationDetails], ['postgraduateSpeciality', educationDetails], ['sportInterest', interestDetails]]) {
+      const value = String(form[field] || '').trim();
+      if (value) map[value] = (map[value] || 0) + 1;
+    }
 
     const job = form.employmentStatus || 'Ko‘rsatilmagan';
     employment[job] = (employment[job] || 0) + 1;
+    for (const [field, prefix] of [['workWish', 'Ishlash istagi yo‘q sababi'], ['militaryStatus', 'Harbiy xizmat'], ['militaryWish', 'Harbiy xizmat istagi'], ['migrationStatus', 'Migratsiya turi'], ['migrationPurpose', 'Migratsiya maqsadi'], ['otherOfficialType', 'Boshqa rasmiy faoliyat']]) {
+      const value = String(form[field] || '').trim();
+      if (value) { const key = `${prefix}: ${value}`; employmentDetails[key] = (employmentDetails[key] || 0) + 1; }
+    }
   }
   return {
     total: forms.length,
@@ -214,6 +345,9 @@ function buildReport(forms) {
     ageGroups,
     education: { ...education, 'Tugallangan': countForms(forms, 'educationStatus').find(([name]) => name === 'Tugallangan')?.[1] || 0, 'O‘qiyotgan': studying, '2027-yil bitiruvchilari': graduated2027 },
     employment,
+    employmentDetails,
+    educationDetails: { ...Object.fromEntries(countForms(forms, 'educationType')), ...educationDetails },
+    interestDetails,
     interests: Object.fromEntries(countForms(forms, 'interests')),
     socialCategory: Object.fromEntries(countForms(forms, 'socialCategory')),
     registry: { 'Ijtimoiy reestrda': forms.filter(f => f.registryMember === true || f.registryMember === 'true').length, 'Ijtimoiy reestrda emas': forms.filter(f => f.registryMember !== true && f.registryMember !== 'true').length },
@@ -246,16 +380,16 @@ app.get('/api/report/xlsx', auth, (req, res) => {
     ['№','Кесим / Тоифа номи','Сони (нафар)','Улуши (%)','№','Кесим / Тоифа номи','Сони (нафар)','Улуши (%)'],
   ];
   const ageRows=[['14–17 ёш гуруҳи',report.ageGroups['14-17']||0],['18–25 ёш гуруҳи',report.ageGroups['18-25']||0],['26–30 ёш гуруҳи',report.ageGroups['26-30']||0]];
-  const jobs=Object.entries(report.employment||{});
+  const jobs=[...Object.entries(report.employment||{}),...Object.entries(report.employmentDetails||{})];
   const max=Math.max(ageRows.length,jobs.length,10);
   for(let i=0;i<max;i++){const age=ageRows[i],job=jobs[i];if(i===3)overviewRows.push(['','ЖАМИ',report.total,report.total?1:'',job?i+1:'',job?.[0]||'',job?.[1]||0,report.total&&job?job[1]/report.total:'']);else if(age||job)overviewRows.push([age?i+1:'',age?.[0]||'',age?.[1]||0,report.total&&age?age[1]/report.total:'',job?i+1:'',job?.[0]||'',job?.[1]||0,report.total&&job?job[1]/report.total:''])}
   overviewRows.push(['','','','','','','',''],['2. ТАЪЛИМ МАЪЛУМОТИ КЕСИМИДА','','','','5. ИЖТИМОИЙ ҲОЛАТИ КЕСИМИДА','','',''],['№','Кесим / Тоифа номи','Сони (нафар)','Улуши (%)','№','Кесим / Тоифа номи','Сони (нафар)','Улуши (%)']);
-  const educationRows=[['Умумий ўрта таълим (Мактаб)',report.education?.['Maktab / umumiy o‘rta ta’lim']||0],['Профессионал таълим (Техникум/Коллеж/Лицей)',report.education?.['Professional ta’lim']||0],['Олий таълим (Бакалавр/Магистратура)',report.education?.['Oliy ta’lim']||0]];
+  const educationRows=[['Умумий ўрта таълим (Мактаб)',report.education?.['Maktab / umumiy o‘rta ta’lim']||0],['Профессионал таълим (Техникум/Коллеж/Лицей)',report.education?.['Professional ta’lim']||0],['Олий таълим (Бакалавр/Магистратура)',report.education?.['Oliy ta’lim']||0],...Object.entries(report.educationDetails||{}),['2027 йил битирувчилари',report.education?.['2027-yil bitiruvchilari']||0]];
   const socialRows=Object.entries(report.socialCategory||{});
   const max2=Math.max(educationRows.length,socialRows.length);
   for(let i=0;i<max2;i++){const e=educationRows[i],s=socialRows[i];overviewRows.push([e?i+1:'',e?.[0]||'',e?.[1]||0,report.total&&e?e[1]/report.total:'',s?i+1:'',s?.[0]||'',s?.[1]||0,report.total&&s?s[1]/report.total:''])}
   overviewRows.push(['','ЖАМИ',report.total,report.total?1:'','','ЖАМИ',report.total,report.total?1:''],['','','','','','','',''],['3. ҚИЗИҚИШЛАРИ ЙЎНАЛИШИ КЕСИМИДА','','','','6. ИЖТИМОИЙ РЕЕСТР ҲОЛАТИ','','',''],['№','Кесим / Тоифа номи','Сони (нафар)','Улуши (%)','№','Кесим / Тоифа номи','Сони (нафар)','Улуши (%)']);
-  const interestRows=Object.entries(report.interests||{});const registryRows=Object.entries(report.registry||{});const max3=Math.max(interestRows.length,registryRows.length);
+  const interestRows=[...Object.entries(report.interests||{}),...Object.entries(report.interestDetails||{})];const registryRows=Object.entries(report.registry||{});const max3=Math.max(interestRows.length,registryRows.length);
   for(let i=0;i<max3;i++){const k=interestRows[i],r=registryRows[i];overviewRows.push([k?i+1:'',k?.[0]||'',k?.[1]||0,report.total&&k?k[1]/report.total:'',r?i+1:'',r?.[0]||'',r?.[1]||0,report.total&&r?r[1]/report.total:''])}
   const overviewSheet=addSheet('Умумий статистик ҳисобот',overviewRows,[7,38,14,14,7,38,14,14]);overviewSheet['!merges']=[{s:{r:0,c:0},e:{r:0,c:7}}];overviewSheet['!autofilter']={ref:`A1:H${overviewRows.length}`};
 
@@ -264,11 +398,19 @@ app.get('/api/report/xlsx', auth, (req, res) => {
   mahallaNames.forEach((name,i)=>{const rows=forms.filter(f=>(f.mahalla||'')===name||f.mahalla?.toLowerCase()===name.toLowerCase());const age=(range)=>rows.filter(f=>{const b=new Date(f.birthDate);if(Number.isNaN(b.getTime()))return false;const age=new Date().getFullYear()-b.getFullYear();return range==='14-17'?age>=14&&age<=17:range==='18-25'?age>=18&&age<=25:age>=26&&age<=30}).length;mahallaRows.push([i+1,name,rows.length,rows.filter(f=>f.gender==='Erkak').length,rows.filter(f=>f.gender==='Ayol').length,age('14-17'),age('18-25'),age('26-30'),rows.filter(f=>f.educationType==='Umumiy o‘rта таълим'||f.educationType==='Umumiy o‘rta ta’lim').length,rows.filter(f=>f.educationType==='Professional ta’lim').length,rows.filter(f=>f.educationType==='Oлий ta’лим'||f.educationType==='Oliy ta’lim'||f.educationType==='Oliy ta’limdan keyingi').length,rows.filter(f=>f.employmentStatus==='Ishsiz').length,rows.filter(f=>f.employmentStatus==='Norasmi band'||f.employmentStatus==='Норасмий банд').length,rows.filter(f=>f.registryMember===true||f.registryMember==='true').length,rows.filter(f=>!!f.disabilityGroup).length])});
   const mahallaSheet=addSheet('Маҳаллалар кесимида',mahallaRows,[7,24,12,10,10,12,12,12,10,16,12,10,14,16,10]);mahallaSheet['!merges']=[{s:{r:0,c:0},e:{r:0,c:14}},{s:{r:1,c:0},e:{r:1,c:14}}];mahallaSheet['!autofilter']={ref:`A4:O${mahallaRows.length}`};
 
-  const youthHeaders=['№','Ф.И.Ш.','Жинси','МФЙ номи','Кўча ва уй манзили','Рўйхат тури','Туғилган санаси','Ёши','Ёш тоифаси','Телефон рақами','Паспорт / ID-карта ва ЖШШИР','Ҳарбий хизмат ҳолати','Бандлик асосий тоифаси','Бандлик батафсил тури','Чет давлат / Ташкилот','Тадбиркорлик / Ўзини банд қилиш','Таълим ҳолати','Муассаса тури','Таълим даражаси','Ўқув муассасаси ва босқичи','2027-йил битирувчиси','Қизиқиш йўналиши','Қизиқиш тури (батафсил)','Ижтимоий тоифаси (устувор)','Ижтимоий реестрда','Тавсия этиладиган ёрдам (ВМ-78)'];
+  const youthHeaders=['№','Ф.И.Ш.','Жинси','МФЙ номи','Кўча ва уй манзили','Рўйхат тури','Туғилган санаси','Ёши','Ёш тоифаси','Телефон рақами','Паспорт / ID-карта ва ЖШШИР','Ҳарбий хизмат ҳолати','Бандлик асосий тоифаси','Бандлик батафсил тури','Чет давлат / Ташкилот','Тадбиркорлик / Ўзини банд қилиш','Таълим ҳолати','Муассаса тури','Таълим даражаси ва ички йўналиш','Ўқув муассасаси, мутахассислик ва босқич','2027-йил битирувчиси','Қизиқиш йўналиши','Қизиқиш тури (батафсил)','Ижтимоий тоифаси (устувор)','Ногиронлик гуруҳи','Ижтимоий реестрда','Тавсия этиладиган ёрдам','Мос тушувчи ижтимоий тоифа (ВМ-78)'];
   const youthRows=[['ТОШКЕНТ ВИЛОЯТИ БЎКА ТУМАНИ — «ЁШЛАР БАЛАНСИ» АНКЕТА МАЪЛУМОТЛАРИ','','','','','','','','','','','','','','','','','','','','','','','','',''],['Ҳисобот санаси: '+new Date().toISOString().slice(0,10)+' | Фильтр ҳолати: '+(mode==='filtered'?'Танланган филтр':'Барча МФЙ, Барча ёшлар, Барча таълим, Барча бандлик, Барча жинслар'),'','','','','','','','','','','','','','','','','','','','','','','',''],['I. УМУМИЙ МАЪЛУМОТЛАР','','','','','','','','','','II. БАНДЛИК ҲОЛАТИ','','','','III. ТАЪЛИМ МАЪЛУМОТИ','','','','IV. ҚИЗИҚИШЛАРИ','V. ИЖТИМОИЙ ҲОЛАТИ','VI. ИЖТИМОИЙ РЕЕСТР'],youthHeaders];
-  forms.forEach((form,i)=>{const birth=new Date(form.birthDate);const age=Number.isNaN(birth.getTime())?'':new Date().getFullYear()-birth.getFullYear();const group=age>=14&&age<=17?'14-17':age>=18&&age<=25?'18-25':age>=26&&age<=30?'26-30':'Бошқа';youthRows.push([i+1,form.fullName||'',form.gender||'',form.mahalla||'',`${form.street||''}${form.house?', '+form.house+'-уй':''}` ,form.residenceStatus||'',form.birthDate||'',age,group,form.phone||'',`${form.passport||''} / ${form.pinfl||''}`,'',form.employmentStatus||'',form.workWish||'',form.migrationCountry||'',form.employmentStatus==='Yosh tadbirkor'||form.employmentStatus==='Yosh fermer'?'Ёш тадбиркор / Фермер':'',form.educationStatus||'',form.educationInstitution?'Муассаса':'',form.educationType||'',`${form.educationInstitution||''}${form.course?', '+form.course:''}`,form.graduate2027?'Ҳа':'Йўқ',form.interests||'',form.interestOther||'',form.socialCategory||'',form.registryMember?'Ҳа':'Йўқ',form.assistanceType||form.socialCategoryRegister||'']);});
+  forms.forEach((form,i)=>{
+    const birth=new Date(form.birthDate);
+    const age=Number.isNaN(birth.getTime())?'':new Date().getFullYear()-birth.getFullYear();
+    const group=age>=14&&age<=17?'14-17':age>=18&&age<=25?'18-25':age>=26&&age<=30?'26-30':'Бошқа';
+    const employmentDetails=[form.workWish,form.migrationStatus,form.migrationPurpose].filter(Boolean).join(' / ');
+    const businessDetails=form.otherOfficialType||'';
+    const educationDetails=[form.educationType,form.generalEducationType,form.professionalEducationType,form.higherEducationLevel,form.postgraduateInstitution,form.postgraduateSpeciality].filter(Boolean).join(' / ');
+    youthRows.push([i+1,form.fullName||'',form.gender||'',form.mahalla||'',`${form.street||''}${form.house?', '+form.house+'-уй':''}${form.apartment?', хонадон '+form.apartment:''}`,form.residenceStatus||'',form.birthDate||'',age,group,form.phone||'',`${form.passport||''} / ${form.pinfl||''}`,form.militaryStatus?`${form.militaryStatus}${form.militaryWish?` (${form.militaryWish})`:''}${form.militaryTerm?`, ${form.militaryTerm}`:''}`:'—',form.employmentStatus||'',employmentDetails||'—',form.migrationCountry||'—',businessDetails||'—',form.educationStatus||'',form.institutionType||'—',educationDetails||'—',`${form.educationInstitution||''}${form.course?', '+form.course:''}${form.speciality?', '+form.speciality:''}`,form.graduate2027Type||(form.graduate2027?'Ҳа':'Йўқ'),form.interests||'',[form.sportInterest,form.interestOther].filter(Boolean).join(' / ')||'—',form.socialCategory||'',form.disabilityGroup||'',form.registryMember?'Ҳа':'Йўқ',form.assistanceType||'—',form.socialCategoryRegister||'—']);
+  });
   youthRows.push(['ЖАМИ',`${forms.length} нафар ёш`,'','','','','','','','','','','','','','','','','','','','','','','','']);
-  const youthSheet=addSheet('Ёшлар рўйхати (Анкета)',youthRows,[7,28,12,18,24,14,14,8,12,20,26,18,22,20,20,20,18,18,18,26,14,24,24,26,18,26]);youthSheet['!merges']=[{s:{r:0,c:0},e:{r:0,c:25}},{s:{r:1,c:0},e:{r:1,c:25}}];youthSheet['!autofilter']={ref:`A4:Z${youthRows.length}`};
+  const youthSheet=addSheet('Ёшлар рўйхати (Анкета)',youthRows,[7,28,12,18,24,14,14,8,12,20,26,18,22,25,20,24,18,18,28,32,14,24,24,28,18,18,28,34]);youthSheet['!merges']=[{s:{r:0,c:0},e:{r:0,c:27}},{s:{r:1,c:0},e:{r:1,c:27}}];youthSheet['!autofilter']={ref:`A4:AB${youthRows.length}`};
 
   const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
