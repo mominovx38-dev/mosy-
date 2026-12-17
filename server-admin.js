@@ -20,6 +20,40 @@ fs.mkdirSync(DATA, { recursive: true });
 const read = (file, fallback) => fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : fallback;
 const write = (file, value) => fs.writeFileSync(file, JSON.stringify(value, null, 2), 'utf8');
 const normalize = value => String(value ?? '').trim().replace(/\s+/g, ' ').toUpperCase();
+const parseBirthDate = value => {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ''));
+  if (!match) return null;
+  const [, yearText, monthText, dayText] = match;
+  const year = Number(yearText), month = Number(monthText), day = Number(dayText);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (year < 1900 || year > new Date().getFullYear() || date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
+  return date;
+};
+const calculateAge = (value, today = new Date()) => {
+  const birth = parseBirthDate(value);
+  if (!birth) return null;
+  let age = today.getFullYear() - birth.getUTCFullYear();
+  if (today.getMonth() < birth.getUTCMonth() || (today.getMonth() === birth.getUTCMonth() && today.getDate() < birth.getUTCDate())) age--;
+  return age >= 0 ? age : null;
+};
+
+function repairLegacyBirthDates() {
+  const forms = read(FORMS, []);
+  let changed = false;
+  for (const form of forms) {
+    const match = /^(\d{5})-(\d{2})-(\d{2})$/.exec(String(form.birthDate || ''));
+    if (!match) continue;
+    const corrected = `${match[1].slice(0, 4)}-${match[2]}-${match[3]}`;
+    const age = calculateAge(corrected);
+    if (age !== null && age >= 14 && age <= 30) {
+      form.birthDate = corrected;
+      form.birthDateCorrectedAt = new Date().toISOString();
+      changed = true;
+    }
+  }
+  if (changed) write(FORMS, forms);
+}
+repairLegacyBirthDates();
 const sessions = new Map();
 const hash = password => { const salt = crypto.randomBytes(16).toString('hex'); return `${salt}:${crypto.pbkdf2Sync(password, salt, 100000, 32, 'sha256').toString('hex')}`; };
 const verify = (password, stored) => { if (!stored?.includes(':')) return false; const [salt, expected] = stored.split(':'); const actual = crypto.pbkdf2Sync(password, salt, 100000, 32, 'sha256').toString('hex'); return expected.length === actual.length && crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(actual)); };
@@ -102,11 +136,13 @@ app.get('/api/stats', auth, (req, res) => {
 
 app.post('/api/forms', auth, (req, res) => {
   const forms = read(FORMS, []); const identity = normalize(req.body.pinfl || req.body.passport);
+  const age = calculateAge(req.body.birthDate);
+  if (age === null || age < 14 || age > 30) return res.status(422).json({ error: 'Tug‘ilgan sana noto‘g‘ri. Yosh 14–30 oralig‘ida bo‘lishi kerak.' });
   if (identity && forms.some(form => normalize(form.pinfl || form.passport) === identity)) return res.status(409).json({ error: 'Bu shaxsning anketasi allaqachon mavjud' });
   const saved = { id:Date.now(), createdAt:new Date().toISOString(), editCount:0, createdBy:req.user.login, status:'Qabul qilinmagan', ...req.body }; forms.push(saved); write(FORMS, forms);
   res.json(saved);
 });
-app.put('/api/forms/:id', auth, (req, res) => { const forms = read(FORMS, []); const index = forms.findIndex(form => String(form.id) === req.params.id); if (index < 0) return res.status(404).json({ error: 'Anketa topilmadi' }); const limit = req.user.role === 'superadmin' ? 999 : req.user.editLimit ?? 3; if ((forms[index].editCount || 0) >= limit) return res.status(403).json({ error: `Tahrirlash limiti tugadi: ${limit} marta` }); const updates={...req.body}; for(const key of ['registryMember','graduate2027'])if(updates[key]!==undefined)updates[key]=updates[key]===true||updates[key]==='true'; forms[index] = { ...forms[index], ...updates, editCount:(forms[index].editCount || 0)+1, updatedAt:new Date().toISOString(), updatedBy:req.user.login }; write(FORMS, forms); res.json(forms[index]); });
+app.put('/api/forms/:id', auth, (req, res) => { const forms = read(FORMS, []); const index = forms.findIndex(form => String(form.id) === req.params.id); if (index < 0) return res.status(404).json({ error: 'Anketa topilmadi' }); if(req.body.birthDate!==undefined){const age=calculateAge(req.body.birthDate);if(age===null||age<14||age>30)return res.status(422).json({error:'Tug‘ilgan sana noto‘g‘ri. Yosh 14–30 oralig‘ida bo‘lishi kerak.'})} const limit = req.user.role === 'superadmin' ? 999 : req.user.editLimit ?? 3; if ((forms[index].editCount || 0) >= limit) return res.status(403).json({ error: `Tahrirlash limiti tugadi: ${limit} marta` }); const updates={...req.body}; for(const key of ['registryMember','graduate2027'])if(updates[key]!==undefined)updates[key]=updates[key]===true||updates[key]==='true'; forms[index] = { ...forms[index], ...updates, editCount:(forms[index].editCount || 0)+1, updatedAt:new Date().toISOString(), updatedBy:req.user.login }; write(FORMS, forms); res.json(forms[index]); });
 app.delete('/api/forms/:id', auth, admin, (req, res) => { write(FORMS, read(FORMS, []).filter(form => String(form.id) !== req.params.id)); res.json({ ok:true }); });
 
 app.post('/api/referrals/:id/send', auth, (req, res) => { const forms = read(FORMS, []); const form = forms.find(item => String(item.id) === req.params.id); if (!form) return res.status(404).json({ error:'Anketa topilmadi' }); const referrals = read(REFERRALS, []); const referral={ id:Date.now(), formId:form.id, mahalla:req.body.mahalla || form.mahalla, note:req.body.note || '', sentBy:req.user.login, status:'Yuborildi', createdAt:new Date().toISOString() }; referrals.push(referral); write(REFERRALS, referrals); form.status='Mahallaga yuborildi'; write(FORMS, forms); res.json(referral); });
@@ -282,9 +318,8 @@ function getReportForms(req) {
     if (dateFrom && String(form.createdAt || '').slice(0, 10) < dateFrom) return false;
     if (dateTo && String(form.createdAt || '').slice(0, 10) > dateTo) return false;
     if (ageGroup) {
-      const birth = new Date(form.birthDate);
-      if (Number.isNaN(birth.getTime())) return false;
-      const age = new Date().getFullYear() - birth.getFullYear();
+      const age = calculateAge(form.birthDate);
+      if (age === null) return false;
       const inGroup = ageGroup === '14-17' ? age >= 14 && age <= 17 : ageGroup === '18-25' ? age >= 18 && age <= 25 : age >= 26 && age <= 30;
       if (!inGroup) return false;
     }
@@ -311,9 +346,8 @@ function buildReport(forms) {
   let graduated2027 = 0;
   let studying = 0;
   for (const form of forms) {
-    const birth = new Date(form.birthDate);
-    if (!Number.isNaN(birth.getTime())) {
-      const age = new Date().getFullYear() - birth.getFullYear();
+    const age = calculateAge(form.birthDate);
+    if (age !== null) {
       if (age >= 14 && age <= 17) ageGroups['14-17']++;
       else if (age >= 18 && age <= 25) ageGroups['18-25']++;
       else if (age >= 26 && age <= 30) ageGroups['26-30']++;
@@ -395,14 +429,13 @@ app.get('/api/report/xlsx', auth, (req, res) => {
 
   const mahallaNames=['Самарқанд','Ўзбек','Катта-равот','Ачамайли','Наврўз','Маданият','Жўробод','Чавлисой','Бунёдкор','Бешкапа','Қўлдоштепа','Дўстлик','Бўка','Қўчқорсўйган','Қулдироқ','Янгиқўрғон','Паркент','Кийикчи','Истиқлол','Мой-тепа','Жағалбайли','Янги-обод','Чўлобод','Бўстон','Новобод','Қорақўйли','Олтиш','Ўрта-тепа','Қорақудуқ','Хўжақўрғон','Тошлоқ','Даштобод','Кўкорол','Мирзабек','Ровот','Бахмал','Янги-ҳаёт','Рамадон'];
   const mahallaRows=[['БЎКА ТУМАНИ МАҲАЛЛАЛАРИ (38 ТА МФЙ) КЕСИМИДА ЙИҒМА ЖАДВАЛ','','','','','','','','','','','','','',''],['Ҳар бир маҳалла бўйича кўрсаткичлар тўғридан-тўғри анкеталар базасидан ҳисобланади','','','','','','','','','','','','','',''],['','','','','','','','','','','','','','',''],['№','Маҳалла (МФЙ) номи','Жами ёшлар','Эркак','Аёл','14–17 ёш','18–25 ёш','26–30 ёш','Мактаб','Профессионал таълим','Олий таълим','Ишсиз','Норасмий банд','Ижтимоий реестр','Ногирон']];
-  mahallaNames.forEach((name,i)=>{const rows=forms.filter(f=>(f.mahalla||'')===name||f.mahalla?.toLowerCase()===name.toLowerCase());const age=(range)=>rows.filter(f=>{const b=new Date(f.birthDate);if(Number.isNaN(b.getTime()))return false;const age=new Date().getFullYear()-b.getFullYear();return range==='14-17'?age>=14&&age<=17:range==='18-25'?age>=18&&age<=25:age>=26&&age<=30}).length;mahallaRows.push([i+1,name,rows.length,rows.filter(f=>f.gender==='Erkak').length,rows.filter(f=>f.gender==='Ayol').length,age('14-17'),age('18-25'),age('26-30'),rows.filter(f=>f.educationType==='Umumiy o‘rта таълим'||f.educationType==='Umumiy o‘rta ta’lim').length,rows.filter(f=>f.educationType==='Professional ta’lim').length,rows.filter(f=>f.educationType==='Oлий ta’лим'||f.educationType==='Oliy ta’lim'||f.educationType==='Oliy ta’limdan keyingi').length,rows.filter(f=>f.employmentStatus==='Ishsiz').length,rows.filter(f=>f.employmentStatus==='Norasmi band'||f.employmentStatus==='Норасмий банд').length,rows.filter(f=>f.registryMember===true||f.registryMember==='true').length,rows.filter(f=>!!f.disabilityGroup).length])});
+  mahallaNames.forEach((name,i)=>{const rows=forms.filter(f=>(f.mahalla||'')===name||f.mahalla?.toLowerCase()===name.toLowerCase());const age=(range)=>rows.filter(f=>{const value=calculateAge(f.birthDate);return value!==null&&(range==='14-17'?value>=14&&value<=17:range==='18-25'?value>=18&&value<=25:value>=26&&value<=30)}).length;mahallaRows.push([i+1,name,rows.length,rows.filter(f=>f.gender==='Erkak').length,rows.filter(f=>f.gender==='Ayol').length,age('14-17'),age('18-25'),age('26-30'),rows.filter(f=>f.educationType==='Umumiy o‘rta ta’lim').length,rows.filter(f=>f.educationType==='Professional ta’lim').length,rows.filter(f=>f.educationType==='Oliy ta’lim'||f.educationType==='Oliy ta’limdan keyingi').length,rows.filter(f=>f.employmentStatus==='Ishsiz').length,rows.filter(f=>f.employmentStatus==='Norasmi band'||f.employmentStatus==='Норасмий банд').length,rows.filter(f=>f.registryMember===true||f.registryMember==='true').length,rows.filter(f=>!!f.disabilityGroup).length])});
   const mahallaSheet=addSheet('Маҳаллалар кесимида',mahallaRows,[7,24,12,10,10,12,12,12,10,16,12,10,14,16,10]);mahallaSheet['!merges']=[{s:{r:0,c:0},e:{r:0,c:14}},{s:{r:1,c:0},e:{r:1,c:14}}];mahallaSheet['!autofilter']={ref:`A4:O${mahallaRows.length}`};
 
   const youthHeaders=['№','Ф.И.Ш.','Жинси','МФЙ номи','Кўча ва уй манзили','Рўйхат тури','Туғилган санаси','Ёши','Ёш тоифаси','Телефон рақами','Паспорт / ID-карта ва ЖШШИР','Ҳарбий хизмат ҳолати','Бандлик асосий тоифаси','Бандлик батафсил тури','Чет давлат / Ташкилот','Тадбиркорлик / Ўзини банд қилиш','Таълим ҳолати','Муассаса тури','Таълим даражаси ва ички йўналиш','Ўқув муассасаси, мутахассислик ва босқич','2027-йил битирувчиси','Қизиқиш йўналиши','Қизиқиш тури (батафсил)','Ижтимоий тоифаси (устувор)','Ногиронлик гуруҳи','Ижтимоий реестрда','Тавсия этиладиган ёрдам','Мос тушувчи ижтимоий тоифа (ВМ-78)'];
   const youthRows=[['ТОШКЕНТ ВИЛОЯТИ БЎКА ТУМАНИ — «ЁШЛАР БАЛАНСИ» АНКЕТА МАЪЛУМОТЛАРИ','','','','','','','','','','','','','','','','','','','','','','','','',''],['Ҳисобот санаси: '+new Date().toISOString().slice(0,10)+' | Фильтр ҳолати: '+(mode==='filtered'?'Танланган филтр':'Барча МФЙ, Барча ёшлар, Барча таълим, Барча бандлик, Барча жинслар'),'','','','','','','','','','','','','','','','','','','','','','','',''],['I. УМУМИЙ МАЪЛУМОТЛАР','','','','','','','','','','II. БАНДЛИК ҲОЛАТИ','','','','III. ТАЪЛИМ МАЪЛУМОТИ','','','','IV. ҚИЗИҚИШЛАРИ','V. ИЖТИМОИЙ ҲОЛАТИ','VI. ИЖТИМОИЙ РЕЕСТР'],youthHeaders];
   forms.forEach((form,i)=>{
-    const birth=new Date(form.birthDate);
-    const age=Number.isNaN(birth.getTime())?'':new Date().getFullYear()-birth.getFullYear();
+    const age=calculateAge(form.birthDate)??'';
     const group=age>=14&&age<=17?'14-17':age>=18&&age<=25?'18-25':age>=26&&age<=30?'26-30':'Бошқа';
     const employmentDetails=[form.workWish,form.migrationStatus,form.migrationPurpose].filter(Boolean).join(' / ');
     const businessDetails=form.otherOfficialType||'';
